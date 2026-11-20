@@ -1,0 +1,1075 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Граф знаний</title>
+<style>
+:root{
+  --bg:#ffffff; --panel:#f6f6f6; --border:#e0e0e0; --text:#222; --muted:#5c5c5c;
+  --graph-node:#5c5c5c; --graph-node-focused:#7c3aed; --graph-node-tag:#16a34a;
+  --graph-node-unresolved:#ababab; --graph-node-attachment:#ca8a04;
+  --graph-line:#c4c4c4; --graph-text:#222; --graph-highlight:#7c3aed; --graph-circle:#7c3aed;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#1e1e1e; --panel:#262626; --border:#363636; --text:#dadada; --muted:#999;
+    --graph-node:#999; --graph-node-focused:#a78bfa; --graph-node-tag:#4ade80;
+    --graph-node-unresolved:#666; --graph-node-attachment:#facc15;
+    --graph-line:#4a4a4a; --graph-text:#dadada; --graph-highlight:#a78bfa; --graph-circle:#a78bfa;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#1e1e1e; --panel:#262626; --border:#363636; --text:#dadada; --muted:#999;
+  --graph-node:#999; --graph-node-focused:#a78bfa; --graph-node-tag:#4ade80;
+  --graph-node-unresolved:#666; --graph-node-attachment:#facc15;
+  --graph-line:#4a4a4a; --graph-text:#dadada; --graph-highlight:#a78bfa; --graph-circle:#a78bfa;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.4 ui-sans-serif,-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;display:block;cursor:grab;touch-action:none}
+#stage.dragging{cursor:grabbing}
+#panel{position:fixed;top:12px;right:12px;width:260px;max-width:calc(100vw - 32px);max-height:calc(100vh - 24px);overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:8px 10px;z-index:2}
+#panel.closed .body{display:none}
+#panel .head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#panel h1{font-size:13px;margin:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--border);border-radius:5px;padding:3px 8px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+details{border-top:1px solid var(--border);padding:6px 0}
+summary{cursor:pointer;font-weight:600;padding:2px 0}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0}
+.row label{color:var(--muted)}
+.row input[type=range]{width:120px}
+input[type=text],select{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:5px;padding:4px 6px}
+.group{display:flex;gap:4px;margin:4px 0}
+.type{display:flex;align-items:center;gap:7px;padding:2px 4px;border-radius:5px;cursor:pointer;user-select:none}
+.type:hover{background:color-mix(in srgb,var(--graph-highlight) 10%,transparent)}
+.type .dot{width:9px;height:9px;border-radius:50%;flex:none}
+.type .n{margin-left:auto;color:var(--muted);font-size:11px}
+.type.off{opacity:.35}
+#types{max-height:240px;overflow:auto;margin-top:4px}
+#conflicts{max-height:200px;overflow:auto;margin-top:4px}
+.conf{display:flex;align-items:flex-start;gap:7px;padding:3px 4px;border-radius:5px;cursor:pointer;user-select:none;line-height:1.3}
+.conf:hover{background:color-mix(in srgb,#ef4444 10%,transparent)}
+.conf.on{background:color-mix(in srgb,#ef4444 20%,transparent)}
+.conf .dot{width:9px;height:9px;border-radius:50%;flex:none;margin-top:3px;background:#ef4444}
+.conf .n{margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap;padding-left:6px}
+.conf.done{opacity:.45}
+.conf.done .dot{background:#9ca3af}
+.group input[type=color]{width:28px;height:26px;padding:0;border:1px solid var(--border);border-radius:5px;background:none}
+#sem{position:fixed;inset:0;z-index:5;display:flex;justify-content:center;align-items:flex-start;padding-top:9vh;pointer-events:none}
+#sem[hidden]{display:none}
+#sem.docked{justify-content:flex-start;padding:12px}
+#sem.docked .sem-box{width:min(360px,34vw);min-width:300px;height:calc(100vh - 24px)}
+#sem.docked #semQ{font-size:16px}
+#sem.docked #semList{max-height:none;flex:1}
+#sem.docked .sem-item .x{-webkit-line-clamp:3}
+.sem-box{pointer-events:auto;display:flex;flex-direction:column;width:min(680px,calc(100vw - 340px));min-width:380px;background:color-mix(in srgb,var(--panel) 94%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--border);border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.35);overflow:hidden}
+.sem-row{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.sem-ico{font-size:20px;color:var(--muted)}
+#semQ{flex:1;font:400 19px/1.3 ui-sans-serif,-apple-system,system-ui,sans-serif;background:transparent;border:0;outline:0;color:var(--text);padding:2px 0}
+#semStatus{padding:6px 16px;color:var(--muted);font-size:12px}
+#semStatus:empty{display:none}
+#semList{max-height:52vh;overflow:auto;padding:4px 6px}
+.sem-item{display:block;padding:8px 10px;border-radius:9px;cursor:pointer}
+.sem-item .t{font-weight:600;color:var(--text);display:flex;gap:8px;align-items:center}
+.sem-item .t .dot{width:8px;height:8px;border-radius:50%;flex:none}
+.sem-item .t .ty{margin-left:auto;font-weight:400;color:var(--muted);font-size:11px;white-space:nowrap}
+.sem-item .x{color:var(--muted);font-size:12px;line-height:1.35;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.sem-all{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--text);border:1px dashed var(--border);margin:2px 0 6px}
+.sem-all .n{margin-left:auto;font-weight:400;color:var(--muted);font-size:11px}
+.sem-item.on{background:color-mix(in srgb,var(--graph-highlight) 16%,transparent)}
+.sem-item.on .t{color:var(--graph-highlight)}
+.sem-hint{padding:7px 16px;border-top:1px solid var(--border);color:var(--muted);font-size:11px}
+#trail{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:4px;max-width:min(62vw,820px);padding:5px 6px 5px 12px;background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--border);border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.18);font-size:12px;overflow:hidden}
+#trail[hidden]{display:none}
+#trail .lbl{color:var(--muted);margin-right:4px;white-space:nowrap}
+#trail .chip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;padding:3px 9px;border-radius:999px;cursor:pointer;color:var(--text)}
+#trail .chip:hover{background:color-mix(in srgb,var(--graph-highlight) 14%,transparent)}
+#trail .chip.last{background:color-mix(in srgb,var(--graph-highlight) 22%,transparent);color:var(--graph-highlight);font-weight:600}
+#trail .sep{color:var(--muted);opacity:.6}
+#trail .x{margin-left:4px;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border-radius:50%;cursor:pointer;color:var(--muted);flex:none}
+#trail .x:hover{background:var(--border);color:var(--text)}
+#info{position:fixed;left:12px;bottom:12px;max-width:min(760px,calc(100vw - 310px));overflow-wrap:anywhere;word-break:break-word;line-height:1.35;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--muted);z-index:2}
+#info b{color:var(--text)}
+#drop{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:18px;background:color-mix(in srgb,var(--bg) 85%,transparent);z-index:3}
+body.empty #drop,body.dragover #drop{display:flex}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="panel">
+  <div class="head"><h1 id="title">Граф</h1><span><button id="btnReset" title="Сбросить настройки">↺</button> <button id="btnToggle" title="Настройки">⚙</button></span></div>
+  <div class="body">
+    <details open><summary>Режим</summary>
+      <div class="row"><label>Вид</label><select id="mode" style="width:150px"><option value="global">Глобальный</option><option value="local">Локальный</option></select></div>
+      <div id="localBox" hidden>
+        <div class="row"><label>Центр</label></div>
+        <select id="localFile"></select>
+        <div class="row"><label>Глубина</label><input id="localJumps" type="range" min="1" max="5" step="1"><span id="localJumpsV"></span></div>
+        <div class="row"><label>Исходящие</label><input id="localForelinks" type="checkbox"></div>
+        <div class="row"><label>Входящие</label><input id="localBacklinks" type="checkbox"></div>
+        <div class="row"><label>Связи соседей</label><input id="localInterlinks" type="checkbox"></div>
+      </div>
+    </details>
+    <details open><summary>Фильтры</summary>
+      <input id="search" type="text" placeholder="Поиск: слово, type:Блог, tag:#…">
+      <div class="row"><label>Теги</label><input id="showTags" type="checkbox"></div>
+      <div class="row"><label>Вложения</label><input id="showAttachments" type="checkbox"></div>
+      <div class="row"><label>Только существующие</label><input id="hideUnresolved" type="checkbox"></div>
+      <div class="row"><label>Сироты</label><input id="showOrphans" type="checkbox"></div>
+    </details>
+    <details id="confBox" open hidden><summary>Противоречия</summary>
+      <div class="row"><label>Показывать противоречия</label><input id="showConflicts" type="checkbox"></div>
+      <div class="row"><label>Показывать решенные</label><input id="showResolvedConflicts" type="checkbox"></div>
+      <div id="conflicts"></div>
+    </details>
+    <details id="typesBox" open hidden><summary>Типы</summary>
+      <div class="row"><label>Цвета по типам</label><input id="colorByType" type="checkbox"></div>
+      <div class="row" style="justify-content:flex-start;gap:6px"><button id="typesAll">Все</button><button id="typesNone">Ни одного</button></div>
+      <div id="types"></div>
+    </details>
+    <details><summary>Группы</summary>
+      <div id="groups"></div>
+      <button id="addGroup">+ Новая группа</button>
+    </details>
+    <details><summary>Отображение</summary>
+      <div class="row"><label>Стрелки</label><input id="showArrow" type="checkbox"></div>
+      <div class="row"><label>Порог текста</label><input id="textFadeMultiplier" type="range" min="-3" max="3" step="0.1"></div>
+      <div class="row"><label>Размер узлов</label><input id="nodeSizeMultiplier" type="range" min="0.1" max="5" step="0.01"></div>
+      <div class="row"><label>Толщина связей</label><input id="lineSizeMultiplier" type="range" min="0.1" max="5" step="0.01"></div>
+      <div class="row"><label>Скорость анимации</label><select id="timelapseSpeed" style="width:130px">
+        <option value="vslow">очень медленно</option><option value="slow">медленно</option><option value="mid">средне</option>
+        <option value="fast">быстро</option><option value="vfast">очень быстро</option></select></div>
+      <div class="row" style="justify-content:flex-start;gap:6px"><button id="btnTimelapse">▶ Анимация роста</button><button id="btnFit">Вписать</button></div>
+    </details>
+    <details><summary>Силы</summary>
+      <div class="row"><label>Центр</label><input id="centerStrength" type="range" min="0" max="1" step="0.001"></div>
+      <div class="row"><label>Отталкивание</label><input id="repelStrength" type="range" min="0" max="20" step="0.01"></div>
+      <div class="row"><label>Связи</label><input id="linkStrength" type="range" min="0" max="1" step="0.001"></div>
+      <div class="row"><label>Длина связей</label><input id="linkDistance" type="range" min="30" max="500" step="1"></div>
+    </details>
+  </div>
+</div>
+<div id="info"></div>
+<div id="trail" hidden></div>
+<div id="sem" hidden>
+  <div class="sem-box">
+    <div class="sem-row"><span class="sem-ico">⌕</span><input id="semQ" type="text" placeholder="Опишите своими словами, что ищете…" autocomplete="off" spellcheck="false"></div>
+    <div id="semStatus"></div>
+    <div id="semList"></div>
+    <div class="sem-hint">↑↓ выбрать · Enter открыть в Tolaria · Esc закрыть</div>
+  </div>
+</div>
+<div id="drop"><div style="text-align:center"><div style="font-size:20px;margin-bottom:14px">Выберите папку с заметками</div><button id="btnChoose" style="font-size:15px;padding:8px 16px">Открыть папку…</button><div style="margin-top:10px;color:var(--muted);font-size:12px">или ⌘O</div></div></div>
+<script>
+"use strict";
+/* Данные: build_graph.py подставляет сюда JSON вместо null. Формат:
+   {title, files:[{path,ctime,mtime}], resolvedLinks:{src:{tgt:n}}, unresolvedLinks:{src:{text:n}}, tags:{src:["#t"]}} */
+let RAW = /*GRAPH_DATA*/null;
+
+/* ---------- Настройки (spec §3, §4, §8, §10) ---------- */
+const sliderToForce = s => (Math.pow(0.01, 1 - s) - 0.01) / (1 - 0.01);          // F2
+const forceToSlider = v => 1 - Math.log(v * (1 - 0.01) + 0.01) / Math.log(0.01);  // R2
+const DEFAULTS = {
+  mode:"global", localFile:null, localJumps:1, localForelinks:true, localBacklinks:true, localInterlinks:false,
+  search:"", showTags:false, showAttachments:false, hideUnresolved:false, showOrphans:true, colorGroups:[],
+  showArrow:false, textFadeMultiplier:0, nodeSizeMultiplier:1, lineSizeMultiplier:1,
+  centerStrength:forceToSlider(0.1), repelStrength:10, linkStrength:forceToSlider(1), linkDistance:250,
+  colorByType:false, hiddenTypes:[], timelapseSpeed:"mid", showConflicts:true, showResolvedConflicts:false
+};
+const LS_KEY = "obsidian-graph-options";
+let opt = Object.assign({}, DEFAULTS);
+try { Object.assign(opt, JSON.parse(localStorage.getItem(LS_KEY) || "{}")); } catch(e) {}
+let saveTimer = null;
+function saveOptions(){ clearTimeout(saveTimer); saveTimer = setTimeout(() => { try{ localStorage.setItem(LS_KEY, JSON.stringify(opt)); }catch(e){} }, 100); }
+
+const isMd = p => /\.md$/i.test(p);
+const displayName = id => id.startsWith("#") ? id : ((RAW && RAW.titles && RAW.titles[id]) || id.split("/").pop().replace(/\.md$/i, ""));
+const typeOf = p => (RAW && RAW.types && RAW.types[p]) || "";
+
+/* ---------- Поиск и группы ---------- */
+function makeQuery(q){
+  q = (q || "").trim().toLowerCase(); if (!q) return null;
+  const terms = q.split(/\s+/);
+  return {
+    matchFile: (path, tags) => terms.every(t => {
+      const hay = (path + " " + displayName(path)).toLowerCase();
+      if (t.startsWith("conflict:")) return !!CONF_BY_NOTE[path];
+      if (t.startsWith("type:")) return typeOf(path).toLowerCase().includes(t.slice(5));
+      if (t.startsWith("-")) return !hay.includes(t.slice(1));
+      if (!t.startsWith("tag:") && !t.startsWith("path:")) return hay.includes(t);
+      if (t.startsWith("tag:")) { const tg = t.slice(4).replace(/^#?/, "#"); return (tags||[]).some(x => x.toLowerCase().startsWith(tg)); }
+      if (t.startsWith("path:")) return path.toLowerCase().includes(t.slice(5));
+      if (t.startsWith("-")) return !path.toLowerCase().includes(t.slice(1));
+      return path.toLowerCase().includes(t);
+    }),
+    matchTag: tag => terms.every(t => t.startsWith("tag:") ? tag.toLowerCase().startsWith(t.slice(4).replace(/^#?/, "#")) : !t.startsWith("path:") && tag.toLowerCase().includes(t.replace(/^-/, ""))),
+  };
+}
+const PALETTE = ["#5b8def","#e8873a","#3fb27f","#d9577a","#9b6bd9","#c9a227","#2fa8b5","#e06c4c","#7d8b99","#6aa84f","#b85fc0","#4f7fbf","#d4865a","#58a6a6","#a3785f","#8f9e3d"];
+let TYPE_LIST = [], TYPE_COLOR = {};
+function indexTypes(){
+  indexConflicts();
+  TYPE_LIST = []; TYPE_COLOR = {};
+  if (!RAW || !RAW.types || !Object.keys(RAW.types).length) return;
+  const cnt = {}; for (const f of RAW.files) if (isMd(f.path)) { const t = typeOf(f.path) || "Без типа"; cnt[t] = (cnt[t] || 0) + 1; }
+  TYPE_LIST = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).map(k => ({k, n: cnt[k]}));
+  const given = RAW.typeColors || {};
+  TYPE_LIST.forEach((t, i) => TYPE_COLOR[t.k] = given[t.k] || PALETTE[i % PALETTE.length]);
+}
+const typeColor = t => TYPE_COLOR[t || "Без типа"] || null;
+let CONFLICTS = [], CONF_BY_NOTE = {};
+const confOpen = c => !c.status || c.status.toLowerCase().replace(/ё/g, "е") === "открыто";
+function indexConflicts(){
+  CONFLICTS = (RAW && Array.isArray(RAW.conflicts)) ? RAW.conflicts.filter(c => c && Array.isArray(c.between)) : []; CONF_BY_NOTE = {};
+  for (const c of CONFLICTS) if (confOpen(c)) for (const p of new Set(c.between)) (CONF_BY_NOTE[p] = CONF_BY_NOTE[p] || []).push(c);
+}
+const confWord = n => { const a = n % 10, b = n % 100; return n + " " + (a === 1 && b !== 11 ? "противоречие" : a >= 2 && a <= 4 && (b < 12 || b > 14) ? "противоречия" : "противоречий"); };
+const hexToInt = h => parseInt(h.replace("#", ""), 16);
+
+/* ---------- Сбор узлов и связей (spec §3) ---------- */
+function buildGlobal(raw, o, progression){
+  const resolved = raw.resolvedLinks || {}, unresolved = raw.unresolvedLinks || {}, tagsOf = raw.tags || {};
+  const search = makeQuery(o.search);
+  const groups = (o.colorGroups || []).map(g => ({q: makeQuery(g.query), color: g.color})).filter(g => g.q);
+  const fileColor = (p) => { for (const g of groups) if (g.q.matchFile(p, tagsOf[p])) return g.color; return o.colorByType ? typeColor(typeOf(p)) : null; };
+  const tagColor = (t) => { for (const g of groups) if (g.q.matchTag(t)) return g.color; return null; };
+  const hidden = new Set(o.hiddenTypes || []);
+  const passFile = p => (!hidden.size || !hidden.has(typeOf(p) || "Без типа") || p === o.localFile) && (!search || p === o.localFile || search.matchFile(p, tagsOf[p]));
+  const passTag = t => !search || search.matchTag(t);
+
+  const tagCase = {};
+  if (o.showTags) for (const p in tagsOf) for (const t of tagsOf[p]) { const k = t.toLowerCase(); if (!(k in tagCase)) tagCase[k] = t; }
+
+  let files = (raw.files || []).map(f => f.path);
+  if (progression) {
+    const born = {}; for (const f of raw.files) born[f.path] = Math.min(f.ctime || Infinity, f.mtime || Infinity);
+    files.sort((a, b) => born[a] - born[b]);
+  }
+  const nodes = {}; let count = 0, stopAt = "";
+  const newNode = (type, color) => { const n = {type, links:{}}; if (color) n.color = color; return n; };
+  for (const p of files) {
+    const att = !isMd(p);
+    if (att && !o.showAttachments) continue;
+    if (!passFile(p)) continue;
+    const node = nodes[p] = newNode(att ? "attachment" : "", fileColor(p));
+    if (o.showOrphans) { if (count === progression) stopAt = p; count++; }
+    const add = (target, makeType) => {
+      if (!progression || count < progression) { node.links[target] = true; if (makeType && !nodes[target]) nodes[target] = newNode(makeType, makeType === "tag" ? tagColor(target) : null); }
+      else if (count === progression) stopAt = p;
+      count++;
+    };
+    for (const t in (resolved[p] || {})) {
+      const tAtt = !isMd(t);
+      if (tAtt && !o.showAttachments) continue;
+      if (!passFile(t)) continue;
+      add(t, null);
+    }
+    if (!o.hideUnresolved) for (const t in (unresolved[p] || {})) add(t, "unresolved");
+    if (o.showTags) for (const t of (tagsOf[p] || [])) { if (!passTag(t)) continue; add(tagCase[t.toLowerCase()] || t, "tag"); }
+  }
+  if (progression && stopAt) { const i = files.indexOf(stopAt); for (let k = i + 1; k < files.length; k++) delete nodes[files[k]]; }
+  return {nodes, numLinks: count};
+}
+
+function removeOrphans(data){
+  const nodes = data.nodes, hasIncoming = {};
+  for (const id in nodes) for (const t in nodes[id].links) if (t !== id) hasIncoming[t] = true;
+  for (const id in nodes) {
+    let hasOut = false;
+    for (const t in nodes[id].links) if (t !== id && nodes[t]) { hasOut = true; break; }
+    if (!hasOut && !hasIncoming[id]) delete nodes[id];
+  }
+}
+
+/* Локальный граф (spec §4) */
+function buildLocal(global, o){
+  const src = global.nodes, center = o.localFile, out = {}, weights = {};
+  weights[center] = 30;
+  if (!src[center]) { out[center] = {type:"", links:{}}; return {nodes: out, weights}; }
+  out[center] = {type: src[center].type, links:{}};
+  const N = o.localJumps, step = 30 / N;
+  const copy = n => { const c = {type: n ? n.type : "", links:{}}; if (n && n.color) c.color = n.color; return c; };
+  for (let p = 0; p < N; p++) {
+    const added = {};
+    for (const a in src) {
+      if (src[a].type === "tag") continue;
+      for (const b in src[a].links) {
+        if (o.localForelinks && out[a] && !out[b] && out[a].type !== "tag") { added[b] = added[b] || copy(src[b]); out[a].links[b] = true; }
+        else if (o.localBacklinks && out[b] && !out[a] && out[b].type !== "tag") { added[a] = added[a] || copy(src[a]); added[a].links[b] = true; }
+      }
+    }
+    for (const id in added) { out[id] = added[id]; weights[id] = 30 - step * (p + 1); }
+  }
+  if (o.localInterlinks) for (const id in out) if (src[id]) out[id] = Object.assign({}, src[id], {links: Object.assign({}, src[id].links)});
+  return {nodes: out, weights};
+}
+
+/* ---------- Симуляция (spec §8) ---------- */
+const sim = {
+  nodes: [], links: [], alpha: 1, alphaTarget: 0, alphaMin: 0.001, alphaDecay: 1 - Math.pow(0.001, 1/300),
+  center: 0.1, linkK: 1, linkDist: 250, repel: -1000, collideR: 60, collideK: 0.5, deg: null,
+  setLinks(){ const d = new Map(); for (const l of this.links) { d.set(l.source, (d.get(l.source)||0)+1); d.set(l.target, (d.get(l.target)||0)+1); }
+    for (const l of this.links) { const ds = d.get(l.source), dt = d.get(l.target); l.bias = ds / (ds + dt); l.base = 1 / Math.min(ds, dt); } },
+  jiggle(){ return (Math.random() - 0.5) * 1e-6; },
+  tick(){
+    const a = this.alpha, ns = this.nodes;
+    // forceX / forceY к (0,0)
+    for (const n of ns) { n.vx += (0 - n.x) * this.center * a; n.vy += (0 - n.y) * this.center * a; }
+    // forceLink
+    for (const l of this.links) {
+      const s = l.source, t = l.target;
+      let dx = t.x + t.vx - s.x - s.vx || this.jiggle(), dy = t.y + t.vy - s.y - s.vy || this.jiggle();
+      let len = Math.sqrt(dx*dx + dy*dy); len = (len - this.linkDist) / len * a * this.linkK * l.base;
+      dx *= len; dy *= len;
+      t.vx -= dx * l.bias; t.vy -= dy * l.bias; s.vx += dx * (1 - l.bias); s.vy += dy * (1 - l.bias);
+    }
+    // forceManyBody: Барнс — Хат, theta 0.9, distanceMin 30
+    if (ns.length > 1) manyBody(ns, this.repel * a, 0.81, 900);
+    // forceCollide: сетка
+    collide(ns, this.collideR, this.collideK);
+    // интегрирование, velocityDecay 0.4
+    for (const n of ns) {
+      if (n.fx == null) n.x += (n.vx *= 0.6); else { n.x = n.fx; n.vx = 0; }
+      if (n.fy == null) n.y += (n.vy *= 0.6); else { n.y = n.fy; n.vy = 0; }
+    }
+    this.alpha += (this.alphaTarget - this.alpha) * this.alphaDecay;
+  },
+  kick(alpha){ this.alpha = Math.max(this.alpha, alpha); }
+};
+
+function manyBody(ns, strength, theta2, distMin2){
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of ns) { if (n.x < x0) x0 = n.x; if (n.x > x1) x1 = n.x; if (n.y < y0) y0 = n.y; if (n.y > y1) y1 = n.y; }
+  const size = Math.max(x1 - x0, y1 - y0, 1) + 1;
+  const root = {x0, y0, size, kids: null, body: null, m: 0, cx: 0, cy: 0};
+  const insert = (q, n, depth) => {
+    if (!q.kids && !q.body) { q.body = n; return; }
+    if (!q.kids) {
+      if (depth > 40) { (q.extra = q.extra || []).push(n); return; }
+      q.kids = [null, null, null, null]; const b = q.body; q.body = null; place(q, b, depth);
+    }
+    place(q, n, depth);
+  };
+  const place = (q, n, depth) => {
+    const h = q.size / 2, i = (n.x >= q.x0 + h ? 1 : 0) | (n.y >= q.y0 + h ? 2 : 0);
+    if (!q.kids[i]) q.kids[i] = {x0: q.x0 + (i & 1 ? h : 0), y0: q.y0 + (i & 2 ? h : 0), size: h, kids: null, body: null, m: 0, cx: 0, cy: 0};
+    insert(q.kids[i], n, depth + 1);
+  };
+  for (const n of ns) insert(root, n, 0);
+  const mass = q => {
+    if (!q) return 0;
+    if (q.kids) { let m = 0, cx = 0, cy = 0; for (const k of q.kids) if (k) { mass(k); m += k.m; cx += k.cx * k.m; cy += k.cy * k.m; } q.m = m; q.cx = cx / m; q.cy = cy / m; }
+    else { const list = [q.body].concat(q.extra || []); q.m = list.length; q.cx = q.body.x; q.cy = q.body.y; }
+    return q.m;
+  };
+  mass(root);
+  for (const n of ns) {
+    const stack = [root];
+    while (stack.length) {
+      const q = stack.pop(); if (!q.m) continue;
+      let dx = q.cx - n.x, dy = q.cy - n.y, l = dx*dx + dy*dy;
+      const w = q.size;
+      if (!q.kids || (w * w / theta2 < l)) {
+        if (!q.kids) {
+          const list = [q.body].concat(q.extra || []);
+          for (const b of list) { if (b === n) continue;
+            let ex = b.x - n.x, ey = b.y - n.y, el = ex*ex + ey*ey;
+            if (ex === 0) { ex = sim.jiggle(); el += ex*ex; } if (ey === 0) { ey = sim.jiggle(); el += ey*ey; }
+            if (el < distMin2) el = Math.sqrt(distMin2 * el);
+            n.vx += ex * strength / el; n.vy += ey * strength / el; }
+        } else {
+          if (l < distMin2) l = Math.sqrt(distMin2 * l);
+          n.vx += dx * strength * q.m / l; n.vy += dy * strength * q.m / l;
+        }
+      } else for (const k of q.kids) if (k) stack.push(k);
+    }
+  }
+}
+
+function collide(ns, r, k){
+  const cell = r * 2, grid = new Map();
+  for (const n of ns) { const key = Math.floor((n.x + n.vx) / cell) + "," + Math.floor((n.y + n.vy) / cell); let a = grid.get(key); if (!a) grid.set(key, a = []); a.push(n); }
+  const rr = (r * 2) * (r * 2);
+  for (const n of ns) {
+    const nx = n.x + n.vx, ny = n.y + n.vy, gx = Math.floor(nx / cell), gy = Math.floor(ny / cell);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const a = grid.get((gx + i) + "," + (gy + j)); if (!a) continue;
+      for (const m of a) {
+        if (m.index <= n.index) continue;
+        let dx = nx - m.x - m.vx, dy = ny - m.y - m.vy, l = dx*dx + dy*dy;
+        if (l < rr) {
+          if (dx === 0) { dx = sim.jiggle(); l += dx*dx; } if (dy === 0) { dy = sim.jiggle(); l += dy*dy; }
+          l = Math.sqrt(l); const f = (2 * r - l) / l * k;
+          dx *= f; dy *= f; n.vx += dx * 0.5; n.vy += dy * 0.5; m.vx -= dx * 0.5; m.vy -= dy * 0.5;
+        }
+      }
+    }
+  }
+}
+
+/* ---------- Рендерер (spec §5–§7, §9) ---------- */
+const canvas = document.getElementById("stage"), ctx = canvas.getContext("2d");
+const R = {
+  nodes: [], lookup: {}, links: [], scale: 1, targetScale: 1, panX: 0, panY: 0, zoomX: null, zoomY: null,
+  hover: null, drag: null, colors: {}, idle: 0, w: 0, h: 0, dpr: 1, focus: null,
+};
+const smooth = (v, t, k = 0.9) => v * k + t * (1 - k);
+function readColors(){
+  const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
+  R.colors = {fill: g("--graph-node"), fillFocused: g("--graph-node-focused"), fillTag: g("--graph-node-tag"),
+    fillUnresolved: g("--graph-node-unresolved"), fillAttachment: g("--graph-node-attachment"), line: g("--graph-line"),
+    text: g("--graph-text"), highlight: g("--graph-highlight"), circle: g("--graph-circle"), bg: g("--bg")};
+}
+const nodeSize = n => opt.nodeSizeMultiplier * Math.max(8, Math.min(3 * Math.sqrt(n.weight + 1), 30));
+const highlightNode = () => R.drag || R.hover;
+function fillColor(n){
+  if (highlightNode() === n) return R.colors.highlight;
+  if (n.type === "focused") return R.colors.fillFocused;
+  if (n.color) return n.color;
+  if (n.type === "tag") return R.colors.fillTag;
+  if (n.type === "unresolved") return R.colors.fillUnresolved;
+  if (n.type === "attachment") return R.colors.fillAttachment;
+  return R.colors.fill;
+}
+
+function setData(data){
+  const incoming = data.nodes, keep = {}; let maxR2 = 0, changed = false;
+  for (const n of R.nodes) { if (incoming[n.id]) { keep[n.id] = true; maxR2 = Math.max(maxR2, n.x*n.x + n.y*n.y); } }
+  const R0 = Math.sqrt(maxR2);
+  const before = R.nodes.length;
+  R.nodes = R.nodes.filter(n => keep[n.id]); if (R.nodes.length !== before) changed = true;
+  const lookup = {}; for (const n of R.nodes) lookup[n.id] = n;
+  const fresh = [];
+  for (const id in incoming) {
+    const d = incoming[id];
+    let n = lookup[id];
+    if (!n) { n = {id, type: d.type, color: d.color || null, x: null, y: null, vx: 0, vy: 0, fx: null, fy: null, fade: 0, weight: 0, forward: {}, reverse: {}}; lookup[id] = n; R.nodes.push(n); fresh.push(n); changed = true; }
+    else { n.type = d.type; n.color = d.color || null; }
+  }
+  const oldAlpha = new Map(); for (const l of R.links) oldAlpha.set(l.source.id + "\u0000" + l.target.id, l.alpha);
+  for (const n of R.nodes) { n.forward = {}; n.reverse = {}; }
+  const links = [];
+  for (const id in incoming) for (const t in incoming[id].links) {
+    const s = lookup[id], g = lookup[t]; if (!s || !g || s === g) continue;
+    if (s.forward[t]) continue;
+    const l = {source: s, target: g, alpha: oldAlpha.get(id + "\u0000" + t) ?? 0.2}; links.push(l); s.forward[t] = l; g.reverse[id] = l;
+  }
+  if (links.length !== R.links.length) changed = true;
+  R.links = links; R.lookup = lookup;
+  // начальные позиции новых узлов
+  const k = fresh.length;
+  if (k) {
+    const area = 60 * k * 60, ring = Math.sqrt(area / Math.PI + R0 * R0) - R0, spread = Math.sqrt(area);
+    for (const n of fresh) {
+      let sx = 0, sy = 0, c = 0;
+      for (const id of Object.keys(n.forward).concat(Object.keys(n.reverse))) { const m = lookup[id]; if (m && m.x !== null) { sx += m.x; sy += m.y; c++; } }
+      if (c) { n.x = sx / c + (Math.random() - 0.5) * spread; n.y = sy / c + (Math.random() - 0.5) * spread; }
+      else { const a = Math.random() * 2 * Math.PI, r = R0 + Math.sqrt(Math.random()) * ring; n.x = r * Math.cos(a); n.y = r * Math.sin(a); }
+    }
+  }
+  const W = data.weights;
+  for (const n of R.nodes) { const w = W ? (W[n.id] || 0) : Object.keys(n.forward).length + Object.keys(n.reverse).length; if (w !== n.weight) { n.weight = w; changed = true; } }
+  R.nodes.forEach((n, i) => n.index = i);
+  sim.nodes = R.nodes; sim.links = R.links; sim.setLinks();
+  if (changed) sim.kick(0.3);
+  changedFrame();
+}
+
+function applyForces(){
+  sim.center = sliderToForce(opt.centerStrength);
+  sim.linkK = sliderToForce(opt.linkStrength);
+  sim.linkDist = opt.linkDistance;
+  let rep = Math.pow(opt.repelStrength, 3); if (Math.abs(rep) < 1) rep = 1;
+  sim.repel = -rep;
+  sim.kick(0.3); changedFrame();
+}
+
+function resize(){
+  const oldW = R.w, oldH = R.h;
+  R.dpr = window.devicePixelRatio || 1; R.w = window.innerWidth; R.h = window.innerHeight;
+  canvas.width = R.w * R.dpr; canvas.height = R.h * R.dpr; canvas.style.width = R.w + "px"; canvas.style.height = R.h + "px";
+  // держим центр мира в центре окна при любом изменении размера
+  R.panX += (R.w - oldW) / 2; R.panY += (R.h - oldH) / 2;
+  changedFrame();
+}
+const toWorld = (sx, sy) => ({x: (sx - R.panX) / R.scale, y: (sy - R.panY) / R.scale});
+
+// Физика — на своём таймере 60 раз в секунду, независимо от отрисовки (как Web Worker в Obsidian, spec §8).
+let simTimer = null;
+function simLoop(){
+  simTimer = null;
+  if (sim.alpha <= sim.alphaMin || !sim.nodes.length) return;
+  const t0 = performance.now();
+  sim.tick(); PULSE.ticks++; changedFrame();
+  simTimer = setTimeout(simLoop, Math.max(0, 1000 / 60 - (performance.now() - t0)));
+}
+const _kick = sim.kick.bind(sim);
+sim.kick = a => { _kick(a); if (!simTimer) simTimer = setTimeout(simLoop, 1000 / 60); };
+
+let raf = null;
+function changedFrame(){ R.idle = 0; if (!raf) raf = requestAnimationFrame(frame); }
+function frame(){
+  raf = null; PULSE.frames++;
+  if (sim.alpha <= sim.alphaMin) R.idle++;
+  if (R.autoFit && R.nodes.length > 1) {
+    R.fitTick = (R.fitTick || 0) + 1;
+    if (R.fitTick % 4 === 0) fitView(false, true);
+    if (sim.alpha < 0.02) { R.autoFit = false; fitView(false, true); }
+  }
+  if (R.focusTo) {
+    const f = R.focusTo, tx = freeArea().cx - f.x * R.scale, ty = R.h / 2 - f.y * R.scale;
+    R.panX += (tx - R.panX) * 0.16; R.panY += (ty - R.panY) * 0.16; R.idle = 0;
+    if (Math.abs(tx - R.panX) < 0.5 && Math.abs(ty - R.panY) < 0.5 && Math.abs(R.scale / R.targetScale - 1) < 0.01) R.focusTo = null;
+  }
+  // плавный зум (spec §9)
+  const t = R.targetScale = Math.min(8, Math.max(1/128, R.targetScale));
+  if ((R.scale > t ? R.scale / t : t / R.scale) - 1 >= 0.01) {
+    const cx = R.zoomX ?? R.w / 2, cy = R.zoomY ?? R.h / 2;
+    const wx = (cx - R.panX) / R.scale, wy = (cy - R.panY) / R.scale;
+    R.scale = smooth(R.scale, t, 0.85); R.panX = cx - wx * R.scale; R.panY = cy - wy * R.scale; R.idle = 0;
+  }
+  draw();
+  if (R.idle < 60 && !raf) raf = requestAnimationFrame(frame);
+}
+
+function draw(){
+  const s = R.scale, nodeScale = Math.sqrt(1 / s), hl = highlightNode();
+  const textAlpha = Math.min(1, Math.max(0, Math.log2(s) + 1 - opt.textFadeMultiplier));
+  const vp = {l: -R.panX / s, t: -R.panY / s, r: (R.w - R.panX) / s, b: (R.h - R.panY) / s};
+  const inView = (x, y, pad) => x + pad >= vp.l && x - pad <= vp.r && y + pad >= vp.t && y - pad <= vp.b;
+  ctx.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
+  ctx.fillStyle = R.colors.bg; ctx.fillRect(0, 0, R.w, R.h);
+  ctx.setTransform(R.dpr * s, 0, 0, R.dpr * s, R.dpr * R.panX, R.dpr * R.panY);
+  let animating = false;
+  // связи
+  const lw = opt.lineSizeMultiplier / s;
+  const arrowA = Math.min(1, Math.max(0, 2 * (s - 0.3)));
+  const batches = new Map();
+  for (const l of R.links) {
+    const a = l.source, b = l.target, touches = a === hl || b === hl;
+    const target = hl ? (touches ? 1 : 0.2) : (R.hits ? (R.hits.has(a.id) && R.hits.has(b.id) ? 0.9 : 0.06) : 1);
+    const before = l.alpha; l.alpha = smooth(l.alpha, target); if (Math.abs(before - l.alpha) > 0.002) animating = true;
+    const drawLine = !(a.reverse[b.id] && a.id.localeCompare(b.id) < 0); // взаимная связь — одна линия
+    if (!drawLine && !opt.showArrow) continue;
+    if (!inView((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(a.x - b.x) / 2 + Math.abs(a.y - b.y) / 2 + 10)) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy); if (d < 1e-6) continue;
+    const ra = nodeSize(a) * nodeScale, rb = nodeSize(b) * nodeScale;
+    if (d <= ra + rb) continue;
+    if (drawLine) {
+      const key = (touches ? "h" : "n") + Math.round(l.alpha * 40);
+      let pth = batches.get(key); if (!pth) { pth = {p: new Path2D(), a: Math.round(l.alpha * 40) / 40, h: touches}; batches.set(key, pth); }
+      pth.p.moveTo(a.x + dx * ra / d, a.y + dy * ra / d); pth.p.lineTo(b.x - dx * rb / d, b.y - dy * rb / d);
+    }
+    if (opt.showArrow && arrowA > 0.001 && d > lw) {
+      const k = 2 * Math.sqrt(opt.lineSizeMultiplier) / s, ex = b.x - dx * (rb + 1) / d, ey = b.y - dy * (rb + 1) / d, ang = Math.atan2(dy, dx);
+      ctx.save(); ctx.translate(ex, ey); ctx.rotate(ang); ctx.scale(k, k);
+      ctx.globalAlpha = l.alpha * arrowA; ctx.fillStyle = R.colors.text;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-4, -2); ctx.lineTo(-3, 0); ctx.lineTo(-4, 2); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+  }
+  ctx.lineWidth = lw;
+  for (const b of [...batches.values()].sort((x, y) => x.h - y.h)) { ctx.globalAlpha = b.a; ctx.strokeStyle = b.h ? R.colors.highlight : R.colors.line; ctx.stroke(b.p); }
+  if (opt.showConflicts && CONFLICTS.length) {
+    ctx.save();
+    for (const c of CONFLICTS) {
+      const open = confOpen(c); if (!open && !opt.showResolvedConflicts) continue;
+      const ids = [...new Set(c.between)], sel = R.confSel === c.note;
+      const w = ({"высокая": 4, "средняя": 2.5, "низкая": 1.5}[(c.severity || "").toLowerCase()] || 2.5) * (sel ? 1.6 : 1);
+      for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+        const a = R.lookup[ids[i]], b = R.lookup[ids[j]]; if (!a || !b) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), ra = nodeSize(a) * nodeScale, rb = nodeSize(b) * nodeScale;
+        if (d <= ra + rb) continue;
+        ctx.globalAlpha = sel ? 1 : (hl ? (a === hl || b === hl ? 1 : 0.25) : (R.confSel ? 0.3 : 0.9));
+        ctx.strokeStyle = open ? "#ef4444" : "#9ca3af"; ctx.lineWidth = w / s; ctx.setLineDash([8 / s, 6 / s]);
+        ctx.beginPath(); ctx.moveTo(a.x + dx * ra / d, a.y + dy * ra / d); ctx.lineTo(b.x - dx * rb / d, b.y - dy * rb / d); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  // узлы
+  for (const n of R.nodes) {
+    const isHl = n === hl, hit = R.hits && R.hits.has(n.id);
+    const near = hl ? (isHl || n.forward[hl.id] || n.reverse[hl.id]) : (R.hits ? hit : true);
+    const before = n.fade; n.fade = smooth(n.fade, near ? 1 : 0.2); if (Math.abs(before - n.fade) > 0.002) animating = true;
+    const r = nodeSize(n) * nodeScale;
+    if (!isHl && !inView(n.x, n.y, r + 1)) continue;
+    ctx.globalAlpha = n.fade; ctx.fillStyle = fillColor(n);
+    ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
+    if (hit && !isHl) { const sw = 2 * Math.max(1, 1 / s / nodeScale) * nodeScale; ctx.globalAlpha = n.fade; ctx.strokeStyle = R.colors.highlight; ctx.lineWidth = sw; ctx.beginPath(); ctx.arc(n.x, n.y, r + sw, 0, Math.PI * 2); ctx.stroke(); }
+    if (opt.showConflicts && CONF_BY_NOTE[n.id]) {
+      const sel = R.confSel && CONF_BY_NOTE[n.id].some(c => c.note === R.confSel);
+      ctx.globalAlpha = Math.max(n.fade, sel ? 1 : 0); ctx.strokeStyle = "#ef4444"; ctx.lineWidth = (sel ? 3 : 2) / s;
+      ctx.beginPath(); ctx.arc(n.x, n.y, r + 2.5 / s, 0, Math.PI * 2); ctx.stroke();
+      const br = Math.max(r * 0.42, 5 / s), bx = n.x + r * 0.78, by = n.y - r * 0.78;
+      ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = `700 ${br * 1.5}px ui-sans-serif,-apple-system,system-ui,sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("!", bx, by + br * 0.05);
+    }
+    if (isHl) { const sw = Math.max(1, 1 / s / nodeScale) * nodeScale; ctx.globalAlpha = 1; ctx.strokeStyle = R.colors.circle; ctx.lineWidth = sw; ctx.beginPath(); ctx.arc(n.x, n.y, r + sw / 2, 0, Math.PI * 2); ctx.stroke(); }
+  }
+  if (R.semSel && SEM.open) {
+    const n = R.semSel, t = (performance.now() % 1600) / 1600, r0 = nodeSize(n) * nodeScale;
+    ctx.globalAlpha = 0.9 * (1 - t); ctx.strokeStyle = R.colors.highlight; ctx.lineWidth = 2.5 / s;
+    ctx.beginPath(); ctx.arc(n.x, n.y, r0 + (6 + 26 * t) / s, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.lineWidth = 3 / s; ctx.beginPath(); ctx.arc(n.x, n.y, r0 + 4 / s, 0, Math.PI * 2); ctx.stroke();
+    animating = true;
+  }
+  if (TRAIL.ids.length) {
+    const pts = TRAIL.ids.map(id => R.lookup[id]).filter(Boolean), now = performance.now(), beacon = now < TRAIL.beaconUntil;
+    ctx.strokeStyle = R.colors.highlight;
+    if (pts.length > 1) {
+      ctx.save(); ctx.globalAlpha = 0.6; ctx.lineWidth = 2 / s; ctx.setLineDash([7 / s, 6 / s]);
+      if (beacon) ctx.lineDashOffset = -(now / 50) / s;
+      ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke(); ctx.restore();
+    }
+    pts.forEach((p, i) => { const last = i === pts.length - 1, r0 = nodeSize(p) * nodeScale;
+      ctx.globalAlpha = last ? 1 : 0.55; ctx.lineWidth = (last ? 3 : 1.8) / s;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r0 + (last ? 5 : 3.5) / s, 0, Math.PI * 2); ctx.stroke(); });
+    const lastN = pts[pts.length - 1];
+    if (lastN && beacon) {
+      const r0 = nodeSize(lastN) * nodeScale;
+      for (const off of [0, 0.5]) { const t = ((now / 1300) + off) % 1; ctx.globalAlpha = 0.8 * (1 - t); ctx.lineWidth = 3 / s;
+        ctx.beginPath(); ctx.arc(lastN.x, lastN.y, r0 + (8 + 60 * t) / s, 0, Math.PI * 2); ctx.stroke(); }
+      animating = true;
+    }
+    ctx.globalAlpha = 1;
+  }
+  // подписи
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const n of R.nodes) {
+    const isHl = n === hl || n === R.semSel; let a = (isHl || n.id === TRAIL.last) ? 1 : textAlpha * n.fade;
+    if (hl && n !== hl && hl.weight <= 40 && (n.forward[hl.id] || n.reverse[hl.id])) a = Math.max(a, 0.85 * n.fade);
+    if (!hl && R.hits && R.hits.has(n.id)) a = Math.max(a, 0.9 * n.fade);
+    if (a <= 0.001) continue;
+    if (!isHl && !inView(n.x, n.y + 100, 300)) continue;
+    const size = nodeSize(n), fs = 14 + size / 4;
+    let k = nodeScale; if (isHl && s < 1) k = 1 / s;
+    ctx.globalAlpha = a; ctx.fillStyle = R.colors.text;
+    ctx.font = `${fs * k}px ui-sans-serif,-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,sans-serif`;
+    const y = n.y + (size + 5) * nodeScale + (isHl ? 15 / s : 0);
+    wrapText(displayName(n.id), n.x, y, 300 * k, fs * k * 1.2);
+  }
+  ctx.globalAlpha = 1;
+  if (hl) {
+    const sx = hl.x * s + R.panX, sy = hl.y * s + R.panY, fa = freeArea();
+    const L = fa.cx - fa.w / 2 + 28, Rr = fa.cx + fa.w / 2 - 28, T = 28, B = R.h - 40;
+    if (sx < L || sx > Rr || sy < T || sy > B) {
+      const cx = Math.min(Rr, Math.max(L, sx)), cy = Math.min(B, Math.max(T, sy)), ang = Math.atan2(sy - cy, sx - cx);
+      ctx.setTransform(R.dpr, 0, 0, R.dpr, 0, 0); ctx.globalAlpha = 1; ctx.fillStyle = R.colors.highlight;
+      ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang); ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(9, -6); ctx.lineTo(9, 6); ctx.closePath(); ctx.fill(); ctx.restore();
+      ctx.font = "600 12px ui-sans-serif,-apple-system,system-ui,sans-serif"; ctx.textBaseline = "middle";
+      const t = displayName(hl.id), dx = -Math.cos(ang), dy = -Math.sin(ang);   // подпись — внутрь экрана, от стрелки
+      ctx.textAlign = Math.abs(dx) < 0.35 ? "center" : (dx > 0 ? "left" : "right");
+      ctx.fillStyle = R.colors.text; ctx.fillText(t.length > 40 ? t.slice(0, 39) + "…" : t, cx + dx * 16, cy + dy * 18);
+    }
+  }
+  if (animating) R.idle = 0;
+}
+function wrapText(txt, x, y, maxW, lh){
+  if (ctx.measureText(txt).width <= maxW) { ctx.fillText(txt, x, y); return; }
+  const words = txt.split(/\s+/); let line = "";
+  for (const w of words) { const t = line ? line + " " + w : w; if (ctx.measureText(t).width > maxW && line) { ctx.fillText(line, x, y); y += lh; line = w; } else line = t; }
+  if (line) ctx.fillText(line, x, y);
+}
+
+function fitView(estimate, quiet){
+  let r;
+  if (estimate || R.nodes.length < 2) r = Math.sqrt(Math.max(30, (RAW ? RAW.files.length : 30)) * 3600 / Math.PI) * 1.15;
+  else {
+    const d = R.nodes.map(n => Math.hypot(n.x, n.y)).sort((a, b) => a - b);
+    r = d[Math.floor(d.length * 0.98)] + 60; R.lastRadius = r;
+  }
+  if (estimate && R.lastRadius) r = R.lastRadius;
+  R.targetScale = Math.min(2, Math.max(1/128, 0.46 * Math.min(R.w, R.h) / r));
+  R.zoomX = R.zoomY = null;
+  // центр мира — в центр окна
+  R.panX = R.w / 2; R.panY = R.h / 2;
+  if (!quiet) changedFrame();
+}
+/* ---------- Мышь и клавиатура ---------- */
+function pick(sx, sy){
+  const p = toWorld(sx, sy), nodeScale = Math.sqrt(1 / R.scale);
+  for (let i = R.nodes.length - 1; i >= 0; i--) { const n = R.nodes[i], r = nodeSize(n) * nodeScale + 2 / R.scale; if ((n.x - p.x) ** 2 + (n.y - p.y) ** 2 <= r * r) return n; }
+  return null;
+}
+let down = null;
+const pos = e => { const r = canvas.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
+canvas.addEventListener("pointerdown", e => {
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  const P = pos(e);
+  const n = pick(P.x, P.y);
+  down = {x: P.x, y: P.y, node: n, panX: R.panX, panY: R.panY, click: true};
+  if (n) R.drag = n; canvas.classList.add("dragging"); changedFrame();
+});
+canvas.addEventListener("pointermove", e => {
+  const P = pos(e);
+  if (down) {
+    const dx = P.x - down.x, dy = P.y - down.y; if (dx*dx + dy*dy > 25) down.click = false;
+    if (R.drag) { const p = toWorld(P.x, P.y); R.drag.fx = p.x; R.drag.fy = p.y; sim.kick(0.3); sim.alphaTarget = 0.3; }
+    else { R.autoFit = false; R.focusTo = null; R.panX = down.panX + dx; R.panY = down.panY + dy; }
+    changedFrame(); return;
+  }
+  const n = pick(P.x, P.y);
+  if (n !== R.hover) { R.hover = n; canvas.style.cursor = n ? "pointer" : ""; showInfo(n); changedFrame(); }
+});
+const up = e => {
+  if (!down) return;
+  const n = down.node;
+  if (R.drag) { R.drag.fx = R.drag.fy = null; sim.alphaTarget = 0; R.drag = null; }
+  if (down.click && n) onNodeClick(n, e);
+  else if (down.click && !n) confClear();
+  down = null; canvas.classList.remove("dragging"); changedFrame();
+};
+canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+canvas.addEventListener("pointerleave", () => { if (!down && R.hover) { R.hover = null; showInfo(null); changedFrame(); } });
+canvas.addEventListener("wheel", e => {
+  e.preventDefault(); let d = e.deltaY; if (e.deltaMode === 1) d *= 40; else if (e.deltaMode === 2) d *= 800;
+  R.autoFit = false; R.focusTo = null; R.targetScale *= Math.pow(1.5, -d / 120);
+  if (R.targetScale < R.scale) { R.zoomX = R.zoomY = null; } else { const P = pos(e); R.zoomX = P.x; R.zoomY = P.y; }
+  changedFrame();
+}, {passive: false});
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  const k = e.shiftKey ? 1.1 : 1.03, step = (e.shiftKey ? 3 : 1) * 40;
+  if (e.key === "+" || e.key === "=") { R.targetScale *= k; R.zoomX = R.zoomY = null; }
+  else if (e.key === "-") { R.targetScale /= k; R.zoomX = R.zoomY = null; }
+  else if (e.key === "ArrowUp") R.panY += step; else if (e.key === "ArrowDown") R.panY -= step;
+  else if (e.key === "ArrowLeft") R.panX += step; else if (e.key === "ArrowRight") R.panX -= step;
+  else return;
+  e.preventDefault(); changedFrame();
+});
+
+const info = document.getElementById("info");
+function showInfo(n){
+  if (!n) { info.innerHTML = `Узлов: <b>${R.nodes.length}</b> · связей: <b>${R.links.length}</b>`; return; }
+  const kinds = {"": "заметка", focused: "центр", tag: "тег", unresolved: "нет такой заметки", attachment: "вложение"};
+  const hint = n.type === "unresolved" ? " · клик откроет заметку, где она упомянута" : "";
+  info.innerHTML = `<b>${escapeHtml(displayName(n.id))}</b> — ${kinds[n.type] || n.type}${hint} · исходящих ${Object.keys(n.forward).length}, входящих ${Object.keys(n.reverse).length}<br>${escapeHtml(n.id)}`;
+  if (CONF_BY_NOTE[n.id]) info.innerHTML += `<br><span style="color:#ef4444;font-weight:600">⚠ ${confWord(CONF_BY_NOTE[n.id].length)}</span>`;
+}
+const escapeHtml = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function onNodeClick(n, e){
+  // Клик: в локальном режиме — сделать узел центром; иначе — событие для внешнего кода.
+  if (opt.mode === "local" && n.type !== "tag" && n.type !== "unresolved") { opt.localFile = n.id; syncUI(); render(); saveOptions(); }
+  window.dispatchEvent(new CustomEvent("graph:open", {detail: {id: n.id, type: n.type, newTab: e.metaKey || e.ctrlKey}}));
+  if (n.type === "tag") { opt.search = "tag:" + n.id; $("search").value = opt.search; render(); saveOptions(); return; }
+  let path = n.id, note = "";
+  if (n.type === "unresolved") {
+    // своей заметки нет: открываем заметку, в которой эта ссылка стоит (самую связанную, если их несколько)
+    const src = Object.keys(n.reverse).map(id => R.lookup[id]).filter(m => m && m.type !== "unresolved" && m.type !== "tag")
+      .sort((a, b) => b.weight - a.weight)[0];
+    if (!src) return;
+    path = src.id; note = ` · отдельной заметки нет, открыта «${escapeHtml(displayName(src.id))}», где она упомянута`;
+  }
+  const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph;
+  if (native) { native.postMessage({action: "open", path, reveal: !!(e.metaKey || e.altKey)}); if (!(e.metaKey || e.altKey)) trailAdd(path); if (note) info.innerHTML = `<b>${escapeHtml(displayName(n.id))}</b>${note}`; }
+  else { try { navigator.clipboard.writeText(path); } catch (_) {} info.innerHTML = `<b>${escapeHtml(displayName(path))}</b> · путь скопирован<br>${escapeHtml(path)}`; }
+}
+
+/* ---------- Сборка и перерисовка ---------- */
+let progression = 0;
+function render(){
+  if (!RAW) return; PULSE.renders++; PULSE.from = (new Error().stack || "").split("\n").slice(1, 4).join(" < ");
+  const local = opt.mode === "local";
+  const g = buildGlobal(RAW, Object.assign({}, opt, {localFile: local ? opt.localFile : null}), local ? 0 : progression);
+  let data = g;
+  if (local && opt.localFile) data = buildLocal(g, opt);
+  if (!opt.showOrphans) removeOrphans(data);
+  const focus = local ? opt.localFile : R.focus;
+  if (focus && data.nodes[focus]) data.nodes[focus].type = "focused";
+  setData(data); showInfo(null);
+  return g.numLinks;
+}
+async function timelapse(){
+  if (opt.mode !== "global") return;
+  R.autoFit = false; progression = 1; const total = render();
+  const seconds = {vslow: 90, slow: 45, mid: 22, fast: 10, vfast: 4}[opt.timelapseSpeed] || 22;
+  const speed = Math.max(5, total / seconds), t0 = performance.now();
+  fitView(true);
+  while (progression > 0) {
+    await new Promise(r => setTimeout(r, 0));
+    const next = 1 + Math.floor(speed * (performance.now() - t0) / 1000);
+    if (next !== progression) { progression = next; if (next >= total) { progression = 0; render(); break; } render(); }
+    await new Promise(r => requestAnimationFrame(r));
+  }
+}
+
+/* ---------- Панель ---------- */
+const $ = id => document.getElementById(id);
+const BOOL = ["showTags","showAttachments","hideUnresolved","showOrphans","showArrow","localForelinks","localBacklinks","localInterlinks"];
+const NUM_RENDER = ["textFadeMultiplier","nodeSizeMultiplier","lineSizeMultiplier"];
+const NUM_FORCE = ["centerStrength","repelStrength","linkStrength","linkDistance"];
+function syncUI(){
+  for (const k of BOOL) $(k).checked = !!opt[k];
+  for (const k of NUM_RENDER.concat(NUM_FORCE)) $(k).value = opt[k];
+  $("localJumps").value = opt.localJumps; $("localJumpsV").textContent = opt.localJumps;
+  $("search").value = opt.search; $("mode").value = opt.mode; $("localBox").hidden = opt.mode !== "local";
+  const sel = $("localFile"); if (RAW && sel.options.length === 0) for (const f of RAW.files) if (isMd(f.path)) sel.add(new Option(displayName(f.path) + "  (" + f.path + ")", f.path));
+  if (opt.localFile) sel.value = opt.localFile;
+  renderGroups(); renderTypes(); renderConflicts(); $("timelapseSpeed").value = opt.timelapseSpeed;
+}
+function renderTypes(){
+  const box = $("typesBox"); box.hidden = !TYPE_LIST.length; if (!TYPE_LIST.length) return;
+  $("colorByType").checked = !!opt.colorByType;
+  const hidden = new Set(opt.hiddenTypes);
+  $("types").innerHTML = TYPE_LIST.map(t => `<div class="type ${hidden.has(t.k) ? "off" : ""}" data-k="${escapeHtml(t.k)}"><span class="dot" style="background:${TYPE_COLOR[t.k]}"></span>${escapeHtml(t.k)}<span class="n">${t.n}</span></div>`).join("");
+}
+function renderConflicts(){
+  const box = $("confBox"); box.hidden = !CONFLICTS.length; if (!CONFLICTS.length) { R.confSel = null; return; }
+  $("showConflicts").checked = !!opt.showConflicts; $("showResolvedConflicts").checked = !!opt.showResolvedConflicts;
+  if (R.confSel && !CONFLICTS.some(c => c.note === R.confSel)) R.confSel = null;
+  const list = CONFLICTS.filter(c => confOpen(c) || opt.showResolvedConflicts)
+    .sort((a, b) => confOpen(b) - confOpen(a));
+  $("conflicts").innerHTML = list.length ? list.map(c => `<div class="conf ${confOpen(c) ? "" : "done"} ${R.confSel === c.note ? "on" : ""}" data-note="${escapeHtml(c.note)}" title="${escapeHtml(c.between.map(displayName).join(" ↔ "))} · клик: показать, двойной клик: открыть"><span class="dot"></span><span>${escapeHtml(c.title || displayName(c.note))}</span><span class="n">${escapeHtml(confOpen(c) ? (c.severity || "") : (c.status || ""))}</span></div>`).join("")
+    : `<div style="color:var(--muted);font-size:12px;padding:3px 4px">Открытых нет</div>`;
+}
+function confPick(note){
+  if (R.confSel === note) { R.confSel = null; R.hits = null; renderConflicts(); changedFrame(); return; }
+  const c = CONFLICTS.find(x => x.note === note); if (!c) return;
+  R.confSel = note; const ns = [...new Set(c.between)].map(id => R.lookup[id]).filter(Boolean);
+  R.hits = ns.length ? new Set(ns.map(n => n.id)) : null; renderConflicts();
+  if (ns.length) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of ns) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
+    const r = Math.max(x1 - x0, y1 - y0) / 2 + 160;
+    R.targetScale = Math.min(1.5, Math.max(1/128, 0.42 * Math.min(freeArea().w, R.h) / r));
+    R.focusTo = {x: (x0 + x1) / 2, y: (y0 + y1) / 2}; R.zoomX = freeArea().cx; R.zoomY = R.h / 2; R.autoFit = false;
+  }
+  changedFrame();
+}
+function confClear(){ if (!R.confSel) return; R.confSel = null; R.hits = null; renderConflicts(); changedFrame(); }
+function renderGroups(){
+  const box = $("groups"); box.innerHTML = "";
+  opt.colorGroups.forEach((g, i) => {
+    const row = document.createElement("div"); row.className = "group";
+    const q = document.createElement("input"); q.type = "text"; q.value = g.query; q.placeholder = "запрос, tag:#…";
+    const c = document.createElement("input"); c.type = "color"; c.value = g.color;
+    const x = document.createElement("button"); x.textContent = "×";
+    let t = null; q.oninput = () => { g.query = q.value; clearTimeout(t); t = setTimeout(() => { render(); saveOptions(); }, 250); };
+    c.oninput = () => { g.color = c.value; render(); saveOptions(); };
+    x.onclick = () => { opt.colorGroups.splice(i, 1); renderGroups(); render(); saveOptions(); };
+    row.append(q, c, x); box.append(row);
+  });
+}
+for (const k of BOOL) $(k).addEventListener("change", e => { opt[k] = e.target.checked; if (k === "showArrow") changedFrame(); else render(); saveOptions(); });
+for (const k of NUM_RENDER) $(k).addEventListener("input", e => { opt[k] = +e.target.value; changedFrame(); saveOptions(); });
+for (const k of NUM_FORCE) $(k).addEventListener("input", e => { opt[k] = +e.target.value; applyForces(); saveOptions(); });
+$("localJumps").addEventListener("input", e => { opt.localJumps = +e.target.value; $("localJumpsV").textContent = opt.localJumps; render(); saveOptions(); });
+$("localFile").addEventListener("change", e => { opt.localFile = e.target.value; render(); saveOptions(); });
+$("mode").addEventListener("change", e => { opt.mode = e.target.value; if (opt.mode === "local" && !opt.localFile) opt.localFile = $("localFile").value; syncUI(); render(); saveOptions(); });
+let searchTimer = null;
+$("search").addEventListener("input", e => { opt.search = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(() => { render(); saveOptions(); }, 250); });
+$("addGroup").onclick = () => { opt.colorGroups.push({query: "", color: "#e11d48"}); renderGroups(); };
+$("btnToggle").onclick = () => $("panel").classList.toggle("closed");
+$("btnReset").onclick = () => { const keep = {mode: opt.mode, localFile: opt.localFile}; opt = Object.assign({}, DEFAULTS, keep); syncUI(); applyForces(); render(); saveOptions(); };
+$("btnTimelapse").onclick = timelapse;
+$("btnFit").onclick = () => fitView(false);
+$("showConflicts").onchange = e => { opt.showConflicts = e.target.checked; renderConflicts(); changedFrame(); saveOptions(); };
+$("showResolvedConflicts").onchange = e => { opt.showResolvedConflicts = e.target.checked; renderConflicts(); changedFrame(); saveOptions(); };
+$("conflicts").addEventListener("click", e => { const el = e.target.closest(".conf"); if (el) confPick(el.dataset.note); });
+$("conflicts").addEventListener("dblclick", e => { const el = e.target.closest(".conf"); if (!el) return;
+  const path = el.dataset.note, native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph;
+  if (native) { native.postMessage({action: "open", path, reveal: false}); trailAdd(path); }
+  else { try { navigator.clipboard.writeText(path); } catch (_) {} info.innerHTML = `<b>${escapeHtml(displayName(path))}</b> · путь скопирован<br>${escapeHtml(path)}`; } });
+$("timelapseSpeed").onchange = e => { opt.timelapseSpeed = e.target.value; saveOptions(); };
+$("colorByType").onchange = e => { opt.colorByType = e.target.checked; render(); renderTypes(); saveOptions(); };
+$("types").addEventListener("click", e => { const el = e.target.closest(".type"); if (!el) return; const k = el.dataset.k;
+  const h = new Set(opt.hiddenTypes);
+  if (e.altKey || e.metaKey) { opt.hiddenTypes = TYPE_LIST.map(t => t.k).filter(x => x !== k); }
+  else { h.has(k) ? h.delete(k) : h.add(k); opt.hiddenTypes = [...h]; }
+  renderTypes(); render(); saveOptions(); });
+$("typesAll").onclick = () => { opt.hiddenTypes = []; renderTypes(); render(); saveOptions(); };
+$("typesNone").onclick = () => { opt.hiddenTypes = TYPE_LIST.map(t => t.k); renderTypes(); render(); saveOptions(); };
+const askNative = action => { const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph; if (h) h.postMessage({action}); };
+$("btnChoose").onclick = () => askNative("choose");
+
+/* ---------- Загрузка файла перетаскиванием ---------- */
+window.addEventListener("dragover", e => { e.preventDefault(); });
+
+window.addEventListener("drop", async e => {
+  e.preventDefault(); document.body.classList.remove("dragover");
+  const f = e.dataTransfer.files[0]; if (!f) return;
+  try { load(JSON.parse(await f.text())); } catch (err) { alert("Не удалось прочитать JSON: " + err.message); }
+});
+function load(raw){
+  RAW = raw; R.nodes = []; R.links = []; $("localFile").innerHTML = ""; indexTypes();
+  if (RAW) { const known = new Set(TYPE_LIST.map(t => t.k)); opt.hiddenTypes = (opt.hiddenTypes || []).filter(k => known.has(k)); }
+  document.body.classList.toggle("empty", !RAW);
+  if (RAW) { $("title").textContent = RAW.title || "Граф"; document.title = RAW.title || "Граф заметок"; }
+  syncUI(); applyForces(); render(); if (RAW) { R.lastRadius = 0; fitView(true); R.autoFit = true; trailLoad(); }
+}
+// Обновление данных той же папки: узлы остаются на местах, новые появляются рядом с соседями
+function update(raw){ PULSE.updates++; RAW = raw; indexTypes(); $("localFile").innerHTML = ""; syncUI(); render(); }
+
+/* ---------- Публичный API для встраивания ---------- */
+/* ---- окно поиска по смыслу ---- */
+const SEM = {seq: 0, items: [], sel: -1, timer: null, open: false};
+const semNative = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph;
+function semOpen(){
+  $("sem").hidden = false; SEM.open = true; const q = $("semQ"); q.focus(); q.select();
+  if (!q.value) semStatus(semNative() ? "Поиск по смыслу: опишите тему, мысль или вопрос — найдутся заметки, даже если таких слов в них нет." : "Поиск по названиям заметок.");
+}
+function semClose(){ R.confSel = null; renderConflicts(); $("sem").classList.remove("docked"); $("sem").hidden = true; SEM.open = false; R.hits = null; R.semSel = null; R.focusTo = null; changedFrame(); }
+function semStatus(t){ $("semStatus").textContent = t || ""; }
+function semQuery(){
+  const q = $("semQ").value.trim(); clearTimeout(SEM.timer);
+  if (!q) { SEM.items = []; semRender(); R.hits = null; changedFrame(); return; }
+  SEM.timer = setTimeout(() => {
+    const seq = ++SEM.seq;
+    if (semNative()) { semStatus("ищу по смыслу…"); semNative().postMessage({action: "semantic", q, seq}); }
+    else semResults(seq, R.nodes.filter(n => displayName(n.id).toLowerCase().includes(q.toLowerCase())).slice(0, 40).map(n => ({path: n.id, excerpt: ""})), "");
+  }, 350);
+}
+function semResults(seq, items, status){
+  if (seq !== SEM.seq) return;
+  // совпадения по названию: все слова запроса есть в названии заметки (ё = е).
+  // Нужны и рядом с поиском по смыслу: только что созданную заметку DigUp ещё не проиндексировал.
+  const norm = s => s.toLowerCase().replace(/ё/g, "е");
+  const words = norm($("semQ").value).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1);
+  const byTitle = words.length ? R.nodes.filter(n => n.type !== "unresolved" && n.type !== "tag" &&
+    words.every(w => norm(displayName(n.id)).includes(w))).map(n => ({path: n.id, excerpt: ""})) : [];
+  if (items === null) items = byTitle.slice(0, 40);   // поиск по смыслу недоступен: только по названиям
+  else {
+    const have = new Set(items.map(it => it.path));
+    items = byTitle.filter(it => !have.has(it.path)).slice(0, 5).concat(items);
+  }
+  SEM.items = (items || []).filter(it => R.lookup[it.path]);
+  semStatus(status || (SEM.items.length ? "" : "ничего не нашлось"));
+  SEM.sel = -1;   // сначала общий вид: все найденные сразу
+  R.hits = SEM.items.length ? new Set(SEM.items.map(it => it.path)) : null;
+  $("sem").classList.toggle("docked", SEM.items.length > 0);
+  semRender(); requestAnimationFrame(() => { semFitHits(); changedFrame(); });
+}
+function semRender(){
+  const all = SEM.items.length ? `<div class="sem-item sem-all ${SEM.sel === -1 ? "on" : ""}" data-i="-1">◎ Общий вид<span class="n">все найденные: ${SEM.items.length} · ↑</span></div>` : "";
+  $("semList").innerHTML = all + SEM.items.map((it, i) => {
+    const t = typeOf(it.path), c = typeColor(t) || "var(--graph-node)";
+    return `<div class="sem-item ${i === SEM.sel ? "on" : ""}" data-i="${i}"><div class="t"><span class="dot" style="background:${c}"></span>${escapeHtml(displayName(it.path))}<span class="ty">${escapeHtml(t)}</span></div>${it.excerpt ? `<div class="x">${escapeHtml(it.excerpt)}</div>` : ""}</div>`;
+  }).join("");
+  const on = $("semList").querySelector(".on"); if (on) on.scrollIntoView({block: "nearest"});
+  R.semSel = SEM.sel >= 0 ? R.lookup[SEM.items[SEM.sel].path] : null;
+}
+function freeArea(){
+  let l = 0, r = R.w;
+  if (SEM.open && $("sem").classList.contains("docked")) l = Math.min(R.w * 0.34, 360) + 24;
+  const pn = $("panel"); if (pn && !pn.classList.contains("closed")) r = Math.min(r, pn.getBoundingClientRect().left - 12);
+  if (r - l < 200) { l = 0; r = R.w; }
+  return {cx: (l + r) / 2, w: r - l};
+}
+function semFitHits(){
+  const ns = SEM.items.map(it => R.lookup[it.path]).filter(Boolean); if (!ns.length) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of ns) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
+  const r = Math.max(x1 - x0, y1 - y0) / 2 + 120;
+  R.targetScale = Math.min(1.2, Math.max(1/128, 0.42 * Math.min(freeArea().w, R.h) / r)); R.zoomX = R.zoomY = null;
+  R.focusTo = {x: (x0 + x1) / 2, y: (y0 + y1) / 2}; R.zoomX = freeArea().cx; R.zoomY = R.h / 2; R.autoFit = false;
+}
+function semPick(i, open){
+  if (i === -1 && SEM.items.length) { SEM.sel = -1; semRender(); semFitHits(); changedFrame(); return; }
+  if (i < 0 || i >= SEM.items.length) return;
+  SEM.sel = i; semRender();
+  const n = R.lookup[SEM.items[i].path]; if (!n) return;
+  R.focusTo = n; R.targetScale = Math.max(R.scale, 0.9); R.zoomX = freeArea().cx; R.zoomY = R.h / 2; R.autoFit = false; changedFrame();
+  if (open) { const h = semNative(); if (h) { h.postMessage({action: "open", path: n.id, reveal: false}); trailAdd(n.id); } }
+}
+$("semQ").addEventListener("input", semQuery);
+function semKeys(e){
+  if (!SEM.open) return false;
+  if (e.key === "ArrowDown") { e.preventDefault(); semPick(Math.min(SEM.items.length - 1, SEM.sel + 1)); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); semPick(Math.max(-1, SEM.sel - 1)); }
+  else if (e.key === "Enter") { e.preventDefault(); semPick(SEM.sel, true); }
+  else if (e.key === "Escape") { e.preventDefault(); semClose(); }
+  else return false;
+  return true;
+}
+document.addEventListener("keydown", e => {
+  if (!SEM.open) return;
+  const t = e.target; if (t && t !== $("semQ") && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+  if (semKeys(e)) { e.stopImmediatePropagation(); return; }
+  // после клика по графу печать снова идёт в строку поиска
+  if (t !== $("semQ") && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) $("semQ").focus({preventScroll: true});
+}, true);
+$("semList").addEventListener("click", e => { const el = e.target.closest(".sem-item"); if (el) { semPick(+el.dataset.i, false); $("semQ").focus({preventScroll: true}); } });
+$("semList").addEventListener("mouseover", e => { const el = e.target.closest(".sem-item"); const it = el && SEM.items[+el.dataset.i]; const n = it ? R.lookup[it.path] : null; if (n !== R.hover) { R.hover = n; changedFrame(); } });
+$("semList").addEventListener("mouseleave", () => { if (R.hover) { R.hover = null; changedFrame(); } });
+$("semList").addEventListener("dblclick", e => { const el = e.target.closest(".sem-item"); if (el) semPick(+el.dataset.i, true); });
+window.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); SEM.open ? semClose() : semOpen(); } else if (e.key === "Escape" && SEM.open) semClose(); });
+
+/* ---- след: какие заметки открывали и в каком порядке ---- */
+const TRAIL = {ids: [], last: null, beaconUntil: 0, pending: false};
+const trailKey = () => "graf-trail:" + ((RAW && (RAW.root || RAW.title)) || "");
+function trailSave(){ try { localStorage.setItem(trailKey(), JSON.stringify(TRAIL.ids)); } catch (_) {} }
+function trailLoad(){ try { TRAIL.ids = JSON.parse(localStorage.getItem(trailKey()) || "[]").filter(id => RAW.files.some(f => f.path === id)); } catch (_) { TRAIL.ids = []; } TRAIL.last = TRAIL.ids[TRAIL.ids.length - 1] || null; trailRender(); }
+function trailAdd(id){
+  TRAIL.ids = TRAIL.ids.filter(x => x !== id); TRAIL.ids.push(id); if (TRAIL.ids.length > 8) TRAIL.ids.shift();
+  TRAIL.last = id; TRAIL.pending = true; TRAIL.view = {s: R.targetScale, x: R.panX, y: R.panY, w: R.w, h: R.h};
+  trailSave(); trailRender(); changedFrame();
+}
+function trailRender(){
+  const box = $("trail"); box.hidden = !TRAIL.ids.length; if (!TRAIL.ids.length) return;
+  box.innerHTML = `<span class="lbl">Путь</span>` + TRAIL.ids.map((id, i) =>
+    `${i ? '<span class="sep">›</span>' : ""}<span class="chip ${i === TRAIL.ids.length - 1 ? "last" : ""}" data-id="${escapeHtml(id)}" title="${escapeHtml(displayName(id))} · клик: показать, двойной клик: открыть">${escapeHtml(displayName(id))}</span>`).join("") +
+    `<span class="x" title="Очистить путь">✕</span>`;
+}
+function trailFly(id, beacon = 2200){
+  const n = R.lookup[id]; if (!n) return;
+  R.focusTo = n; R.targetScale = R.scale; R.zoomX = R.zoomY = null; R.autoFit = false;
+  TRAIL.beaconUntil = performance.now() + beacon; changedFrame();
+}
+$("trail").addEventListener("click", e => {
+  if (e.target.closest(".x")) { TRAIL.ids = []; TRAIL.last = null; trailSave(); trailRender(); changedFrame(); return; }
+  const c = e.target.closest(".chip"); if (c) trailFly(c.dataset.id);
+});
+$("trail").addEventListener("dblclick", e => { const c = e.target.closest(".chip"); const h = semNative(); if (c && h) { h.postMessage({action: "open", path: c.dataset.id, reveal: false}); trailAdd(c.dataset.id); } });
+$("trail").addEventListener("mouseover", e => { const c = e.target.closest(".chip"); const n = c ? R.lookup[c.dataset.id] : null; if (n !== R.hover) { R.hover = n; changedFrame(); } });
+$("trail").addEventListener("mouseleave", () => { if (R.hover) { R.hover = null; changedFrame(); } });
+// вернулись в окно после открытия заметки — камера прилетает к ней, заметка пульсирует
+function onReturn(){
+  if (!TRAIL.pending || !TRAIL.last) return; TRAIL.pending = false;
+  const v = TRAIL.view;
+  if (v) {   // ракурс как до клика (поправка, если окно поменяло размер)
+    R.focusTo = null; R.autoFit = false; R.zoomX = R.zoomY = null;
+    R.scale = R.targetScale = v.s; R.panX = v.x + (R.w - v.w) / 2; R.panY = v.y + (R.h - v.h) / 2;
+  }
+  TRAIL.beaconUntil = performance.now() + 2800; changedFrame();
+}
+window.addEventListener("focus", onReturn);
+
+let PULSE = {frames: 0, ticks: 0, renders: 0, updates: 0};
+window.__pulse = () => { const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph; if (!h) return;
+  let last = performance.now();
+  setInterval(() => { const now = performance.now(); h.postMessage({action: "log", text: JSON.stringify(Object.assign({dt: Math.round(now - last), alpha: +sim.alpha.toFixed(3), scale: +R.scale.toFixed(3), nodes: R.nodes.length}, PULSE))}); last = now; PULSE = {frames: 0, ticks: 0, renders: 0, updates: 0}; }, 1000); };
+window.ObsidianGraph = { load, onReturn, openSemantic: semOpen, toggleSemantic(){ SEM.open ? semClose() : semOpen(); }, closeSemantic: semClose, semanticResults: semResults, update, fitView, render,
+  clickNode(id){ const n = R.lookup[id]; if (n) onNodeClick(n, {}); return !!n; },
+  topNode(){ return R.nodes.slice().sort((a, b) => b.weight - a.weight)[0]?.id; },
+  async fps(ms = 3000, kick = true){
+    if (kick) sim.kick(0.6);
+    let n = 0, worst = 0, last = performance.now(); const t0 = last;
+    await new Promise(res => { const f = () => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; n++; if (now - t0 < ms) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
+    return {fps: +(n / (ms / 1000)).toFixed(1), worstFrameMs: +worst.toFixed(1), scale: +R.scale.toFixed(3), alpha: +sim.alpha.toFixed(3)};
+  },
+  bench(){
+    const T = (f, n) => { const t = performance.now(); for (let i = 0; i < n; i++) f(); return +((performance.now() - t) / n).toFixed(2); };
+    const out = {nodes: R.nodes.length, links: R.links.length, dpr: R.dpr, w: R.w, h: R.h};
+    const save = {s: R.scale, px: R.panX, py: R.panY, a: sim.alpha};
+    out.tick = T(() => sim.tick(), 20);
+    out.manyBody = T(() => manyBody(sim.nodes, -1000 * 0.3, 0.81, 900), 10);
+    out.collide = T(() => collide(sim.nodes, 60, 0.5), 10);
+    for (const sc of [save.s, 0.5, 1, 2]) { R.scale = sc; out["draw@" + sc.toFixed(2)] = T(() => draw(), 8); }
+    R.scale = 1; R.hover = R.nodes.slice().sort((a, b) => b.weight - a.weight)[0]; out["drawHover@1"] = T(() => draw(), 8); R.hover = null;
+    R.scale = save.s; R.panX = save.px; R.panY = save.py;
+    out.pick = T(() => pick(R.w / 2, R.h / 2), 50);
+    out.render = T(() => render(), 4);
+    sim.alpha = save.a;
+    return out;
+  }, setFocus(id){ R.focus = id; render(); }, options: () => opt, setOptions(o){ Object.assign(opt, o); syncUI(); applyForces(); render(); saveOptions(); } };
+
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); changedFrame(); });
+window.addEventListener("resize", resize);
+readColors(); resize(); load(RAW);
+</script>
+</body>
+</html>
