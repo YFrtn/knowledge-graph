@@ -24,9 +24,10 @@
 
 - `engine/graph.html` — сам граф: одна HTML-страница на canvas без библиотек, поведение повторяет Graph View в Obsidian (силы, размеры узлов, подсветка соседей). Это своя реализация по описанию поведения Obsidian.
 - `engine/brain.js` — вид «Мозг» (WebGL2, без библиотек), `engine/brain-data.js` — готовая модель, `engine/bake_brain.py` — как она получена (Blender).
-- `engine/patch.py` пересобирает `engine/graph.html` из эталонной страницы навыка obsidian-graph (в репозиторий не входит, готовый `graph.html` уже лежит здесь) и добавляет типы Tolaria, заголовки H1, скорость анимации, открытие заметок.
+- `engine/patch.py` собирает `engine/graph.html` из `engine/base.html` (эталонная страница навыка obsidian-graph) и добавляет типы Tolaria, заголовки H1, скорость анимации, открытие заметок.
 - `app/` — приложение на Swift: `main.swift` (окно, список папок, открытие в Tolaria), `Scanner.swift` (чтение заметок и ссылок), `Semantic.swift` (поиск через DigUp), `make_icon.py` (иконка для светлого и тёмного режима).
-- Сборка и установка: `app/build.sh install`.
+- Сборка и установка: `app/build.sh install`. Без `install` программа остаётся в `build.noindex/`.
+- Проверки: `./check.sh`, подробнее в [checks/README.md](checks/README.md).
 
 ## Лицензия
 

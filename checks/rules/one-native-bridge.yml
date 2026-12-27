@@ -1,0 +1,9 @@
+id: one-native-bridge
+language: JavaScript
+severity: error
+message: Мост к приложению берётся через native()
+note: Тогда тип PageMessage проверяет каждое сообщение, и страница работает без приложения.
+rule:
+  kind: property_identifier
+  regex: ^messageHandlers$
+  not: {inside: {kind: variable_declarator, has: {field: name, regex: ^native$}, stopBy: end}}

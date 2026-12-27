@@ -1,0 +1,9 @@
+id: no-layout-transition
+valid:
+  - ".a{transition:opacity .2s}"
+  - ".a{transition:background-color .2s ease,transform .3s}"
+invalid:
+  - "#sem{transition:padding .35s cubic-bezier(.2,.8,.2,1)}"
+  - ".sem-box{transition:width .35s,height .35s}"
+  - ".a{transition:.3s}"
+  - ".a{transition:all .3s}"

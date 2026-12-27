@@ -1,0 +1,12 @@
+id: only-digup-search
+language: Swift
+severity: error
+message: Внешние программы запускает только Semantic.runDigUp()
+note: Приложение само запускало «digup index» и обходило паузу и исключения DigUp. runDigUp принимает только DigUpSearch.
+rule:
+  any:
+    - pattern: Process()
+    - pattern: Process.run($$$A)
+    - pattern: Process.launchedProcess($$$A)
+    - {kind: simple_identifier, regex: ^(posix_spawn|posix_spawnp|popen|NSAppleScript)$}
+  not: {inside: {kind: function_declaration, has: {field: name, regex: ^runDigUp$}, stopBy: end}}

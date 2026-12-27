@@ -1,0 +1,6 @@
+id: only-digup-search
+valid:
+  - "func runDigUp(_ h: String, _ s: DigUpSearch) { let p = Process() }"
+invalid:
+  - "func index() { let p = Process(); p.arguments = [\"index\", path] }"
+  - "let p = try Process.run(url, arguments: [])"

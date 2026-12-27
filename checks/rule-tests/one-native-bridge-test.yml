@@ -1,0 +1,5 @@
+id: one-native-bridge
+valid:
+  - "const native = () => window.webkit?.messageHandlers?.graph;"
+invalid:
+  - "window.webkit.messageHandlers.graph.postMessage({action: 'open'});"

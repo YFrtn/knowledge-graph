@@ -1,0 +1,9 @@
+id: one-frame-chain
+valid:
+  - "function askFrame(){ if (!raf) raf = requestAnimationFrame(frame); }"
+  - "requestAnimationFrame(() => { semFitHits(); changedFrame(); });"
+invalid:
+  - "function frame(){ draw(); if (R.idle < 60) raf = requestAnimationFrame(frame); }"
+  - "function changedFrame(){ R.idle = 0; if (!raf) raf = requestAnimationFrame(frame); }"
+  - "setTimeout(frame, 16);"
+  - "requestAnimationFrame(() => frame());"

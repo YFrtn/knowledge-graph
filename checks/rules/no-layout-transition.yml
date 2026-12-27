@@ -1,0 +1,9 @@
+id: no-layout-transition
+language: Css
+severity: error
+message: Анимировать можно только color, background, opacity и transform
+note: Колонка поиска с transition на width/height/padding застревала на полпути, а freeArea() мерила её недокрученный размер.
+rule:
+  kind: declaration
+  has: {kind: property_name, regex: ^(-webkit-)?transition(-property)?$}
+  regex: (all|width|height|padding|margin|top|left|right|bottom|inset|flex|gap|font|:\s*[.\d]+m?s)

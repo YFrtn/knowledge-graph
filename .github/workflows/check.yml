@@ -1,0 +1,21 @@
+name: Проверки
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: macos-26   # иконка .icon требует Xcode 26 или новее
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: {node-version: 22, cache: npm}
+      - run: npm ci
+      - run: npx playwright install webkit
+      - run: python3 -m pip install --break-system-packages pillow==11.3.0
+      - run: ./check.sh

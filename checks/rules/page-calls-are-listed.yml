@@ -1,0 +1,12 @@
+id: page-calls-are-listed
+language: Swift
+severity: error
+files: ["../app/*.swift", "app/*.swift"]
+message: Страницу вызывает только FolderGraph.call(_:) со значением PageCall
+note: Каждый PageCall выполняется в тесте на настоящей странице; код строкой в другом месте сломается молча.
+rule:
+  pattern: $W.evaluateJavaScript($$$A)
+  not:
+    any:
+      - inside: {kind: function_declaration, has: {field: name, regex: ^call$}, stopBy: end}
+      - inside: {kind: if_statement, regex: 'GRAF_[A-Z]+', stopBy: end}

@@ -1,0 +1,10 @@
+id: no-offset-coords
+language: JavaScript
+severity: error
+message: Координаты мыши берутся через pos(e), а не offsetX/offsetY
+note: При захвате указателя offsetX/offsetY в WebKit считаются от другого элемента, и клик попадал мимо узла.
+rule:
+  any:
+    - pattern: $E.offsetX
+    - pattern: $E.offsetY
+    - {kind: shorthand_property_identifier_pattern, regex: '^offset[XY]$'}
