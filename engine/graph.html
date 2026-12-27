@@ -94,6 +94,20 @@ input[type=text],select{width:100%;font:inherit;color:inherit;background:var(--b
 #info b{color:var(--text)}
 #drop{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:18px;background:color-mix(in srgb,var(--bg) 85%,transparent);z-index:3}
 body.empty #drop,body.dragover #drop{display:flex}
+#stage{z-index:1}
+#brain{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#brain[hidden],#labels[hidden]{display:none}
+#labels{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:1;color:var(--text);-webkit-font-smoothing:antialiased}
+#labels>div{position:absolute;left:0;top:0;white-space:nowrap}
+#labels>div[hidden]{display:none}
+#labels .nl{padding:1px 5px;border-radius:5px;background:color-mix(in srgb,var(--bg) 66%,transparent)}
+#labels .rl{padding:0 6px;border-radius:6px;box-sizing:border-box}
+#labels .rl b,#labels .rl span{display:block;overflow:hidden;text-overflow:ellipsis;line-height:17px}
+#labels .rl b{font-size:13.5px;font-weight:600}
+#labels .rl span{font-size:12px;font-weight:500}
+#labels .rl.l{text-align:right}
+body.brain{--bg:#05070d;--panel:#0e121c;--border:#232a3a;--graph-highlight:#ffb547;--graph-circle:#ffb547;--text:#e6ebf7;--muted:#8c97ad;color:var(--text);background:radial-gradient(ellipse 70% 75% at 45% 46%,#121a2c 0%,#090d17 48%,#04060b 100%)}
+:root[data-theme="light"] body.brain{--bg:#f3f6fc;--panel:#ffffff;--border:#d9e0ee;--graph-highlight:#c2570c;--graph-circle:#c2570c;--text:#1a2234;--muted:#58647d;background:radial-gradient(ellipse 70% 75% at 45% 46%,#ffffff 0%,#f1f5fc 50%,#e2e9f5 100%)}
 </style>
 </head>
 <body>
@@ -102,6 +116,8 @@ body.empty #drop,body.dragover #drop{display:flex}
   <div class="head"><h1 id="title">Граф</h1><span><button id="btnReset" title="Сбросить настройки">↺</button> <button id="btnToggle" title="Настройки">⚙</button></span></div>
   <div class="body">
     <details open><summary>Режим</summary>
+      <div class="row"><label>Форма</label><select id="shape" style="width:150px" title="⌘B"><option value="brain">Мозг</option><option value="flat">Плоский граф</option></select></div>
+      <div class="row"><label>Тема</label><select id="theme" style="width:150px"><option value="auto">Как в системе</option><option value="light">Светлая</option><option value="dark">Темная</option></select></div>
       <div class="row"><label>Вид</label><select id="mode" style="width:150px"><option value="global">Глобальный</option><option value="local">Локальный</option></select></div>
       <div id="localBox" hidden>
         <div class="row"><label>Центр</label></div>
@@ -111,6 +127,12 @@ body.empty #drop,body.dragover #drop{display:flex}
         <div class="row"><label>Входящие</label><input id="localBacklinks" type="checkbox"></div>
         <div class="row"><label>Связи соседей</label><input id="localInterlinks" type="checkbox"></div>
       </div>
+    </details>
+    <details id="brainBox" open hidden><summary>Мозг</summary>
+      <div class="row"><label>Плотность ткани</label><input id="brainSolid" type="range" min="0" max="1" step="0.01"></div>
+      <div class="row"><label>Медленно вращать</label><input id="brainSpin" type="checkbox"></div>
+      <div class="row"><label>Импульсы по связям</label><input id="brainPulse" type="checkbox"></div>
+      <div class="row"><label>Названия областей</label><input id="brainLabels" type="checkbox"></div>
     </details>
     <details open><summary>Фильтры</summary>
       <input id="search" type="text" placeholder="Поиск: слово, type:Блог, tag:#…">
@@ -143,7 +165,7 @@ body.empty #drop,body.dragover #drop{display:flex}
         <option value="fast">быстро</option><option value="vfast">очень быстро</option></select></div>
       <div class="row" style="justify-content:flex-start;gap:6px"><button id="btnTimelapse">▶ Анимация роста</button><button id="btnFit">Вписать</button></div>
     </details>
-    <details><summary>Силы</summary>
+    <details id="forcesBox"><summary>Силы</summary>
       <div class="row"><label>Центр</label><input id="centerStrength" type="range" min="0" max="1" step="0.001"></div>
       <div class="row"><label>Отталкивание</label><input id="repelStrength" type="range" min="0" max="20" step="0.01"></div>
       <div class="row"><label>Связи</label><input id="linkStrength" type="range" min="0" max="1" step="0.001"></div>
@@ -162,6 +184,8 @@ body.empty #drop,body.dragover #drop{display:flex}
   </div>
 </div>
 <div id="drop"><div style="text-align:center"><div style="font-size:20px;margin-bottom:14px">Выберите папку с заметками</div><button id="btnChoose" style="font-size:15px;padding:8px 16px">Открыть папку…</button><div style="margin-top:10px;color:var(--muted);font-size:12px">или ⌘O</div></div></div>
+<script src="brain-data.js"></script>
+<script src="brain.js"></script>
 <script>
 "use strict";
 /* Данные: build_graph.py подставляет сюда JSON вместо null. Формат:
@@ -174,13 +198,14 @@ const forceToSlider = v => 1 - Math.log(v * (1 - 0.01) + 0.01) / Math.log(0.01);
 const DEFAULTS = {
   mode:"global", localFile:null, localJumps:1, localForelinks:true, localBacklinks:true, localInterlinks:false,
   search:"", showTags:false, showAttachments:false, hideUnresolved:false, showOrphans:true, colorGroups:[],
-  showArrow:false, textFadeMultiplier:0, nodeSizeMultiplier:1, lineSizeMultiplier:1,
+  showArrow:false, textFadeMultiplier:-0.4, nodeSizeMultiplier:0.48, lineSizeMultiplier:0.1,
   centerStrength:forceToSlider(0.1), repelStrength:10, linkStrength:forceToSlider(1), linkDistance:250,
-  colorByType:false, hiddenTypes:[], timelapseSpeed:"mid", showConflicts:true, showResolvedConflicts:false
+  colorByType:true, hiddenTypes:[], timelapseSpeed:"mid", shape:"brain", theme:"auto", brainSolid:0, brainSpin:true, brainPulse:false, brainLabels:true, showConflicts:true, showResolvedConflicts:false
 };
 const LS_KEY = "obsidian-graph-options";
 let opt = Object.assign({}, DEFAULTS);
 try { Object.assign(opt, JSON.parse(localStorage.getItem(LS_KEY) || "{}")); } catch(e) {}
+if (!opt.brainSeen) { opt.brainSeen = true; opt.colorByType = true; }
 let saveTimer = null;
 function saveOptions(){ clearTimeout(saveTimer); saveTimer = setTimeout(() => { try{ localStorage.setItem(LS_KEY, JSON.stringify(opt)); }catch(e){} }, 100); }
 
@@ -417,7 +442,7 @@ const R = {
 };
 const smooth = (v, t, k = 0.9) => v * k + t * (1 - k);
 function readColors(){
-  const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
+  const cs = getComputedStyle(document.body), g = n => cs.getPropertyValue(n).trim();
   R.colors = {fill: g("--graph-node"), fillFocused: g("--graph-node-focused"), fillTag: g("--graph-node-tag"),
     fillUnresolved: g("--graph-node-unresolved"), fillAttachment: g("--graph-node-attachment"), line: g("--graph-line"),
     text: g("--graph-text"), highlight: g("--graph-highlight"), circle: g("--graph-circle"), bg: g("--bg")};
@@ -473,7 +498,8 @@ function setData(data){
   for (const n of R.nodes) { const w = W ? (W[n.id] || 0) : Object.keys(n.forward).length + Object.keys(n.reverse).length; if (w !== n.weight) { n.weight = w; changed = true; } }
   R.nodes.forEach((n, i) => n.index = i);
   sim.nodes = R.nodes; sim.links = R.links; sim.setLinks();
-  if (changed) sim.kick(0.3);
+  BRAIN.data();
+  if (changed && !BRAIN.on()) sim.kick(0.3);
   changedFrame();
 }
 
@@ -490,6 +516,7 @@ function resize(){
   const oldW = R.w, oldH = R.h;
   R.dpr = window.devicePixelRatio || 1; R.w = window.innerWidth; R.h = window.innerHeight;
   canvas.width = R.w * R.dpr; canvas.height = R.h * R.dpr; canvas.style.width = R.w + "px"; canvas.style.height = R.h + "px";
+  if (BRAIN.on() && !BRAIN.userView && oldW) { BRAIN.fit(); R.scale = R.targetScale; BRAIN.fit(); return; }
   // держим центр мира в центре окна при любом изменении размера
   R.panX += (R.w - oldW) / 2; R.panY += (R.h - oldH) / 2;
   changedFrame();
@@ -499,7 +526,7 @@ const toWorld = (sx, sy) => ({x: (sx - R.panX) / R.scale, y: (sy - R.panY) / R.s
 // Физика — на своём таймере 60 раз в секунду, независимо от отрисовки (как Web Worker в Obsidian, spec §8).
 let simTimer = null;
 function simLoop(){
-  simTimer = null;
+  simTimer = null; if (BRAIN.on()) { sim.alpha = 0; return; }
   if (sim.alpha <= sim.alphaMin || !sim.nodes.length) return;
   const t0 = performance.now();
   sim.tick(); PULSE.ticks++; changedFrame();
@@ -523,6 +550,7 @@ function frame(){
     R.panX += (tx - R.panX) * 0.16; R.panY += (ty - R.panY) * 0.16; R.idle = 0;
     if (Math.abs(tx - R.panX) < 0.5 && Math.abs(ty - R.panY) < 0.5 && Math.abs(R.scale / R.targetScale - 1) < 0.01) R.focusTo = null;
   }
+  if (BRAIN.on()) BRAIN.step();
   // плавный зум (spec §9)
   const t = R.targetScale = Math.min(8, Math.max(1/128, R.targetScale));
   if ((R.scale > t ? R.scale / t : t / R.scale) - 1 >= 0.01) {
@@ -535,6 +563,7 @@ function frame(){
 }
 
 function draw(){
+  if (BRAIN.on()) return BRAIN.draw();
   const s = R.scale, nodeScale = Math.sqrt(1 / s), hl = highlightNode();
   const textAlpha = Math.min(1, Math.max(0, Math.log2(s) + 1 - opt.textFadeMultiplier));
   const vp = {l: -R.panX / s, t: -R.panY / s, r: (R.w - R.panX) / s, b: (R.h - R.panY) / s};
@@ -676,6 +705,7 @@ function wrapText(txt, x, y, maxW, lh){
 }
 
 function fitView(estimate, quiet){
+  if (BRAIN.on()) return BRAIN.fit();
   let r;
   if (estimate || R.nodes.length < 2) r = Math.sqrt(Math.max(30, (RAW ? RAW.files.length : 30)) * 3600 / Math.PI) * 1.15;
   else {
@@ -691,6 +721,7 @@ function fitView(estimate, quiet){
 }
 /* ---------- Мышь и клавиатура ---------- */
 function pick(sx, sy){
+  if (BRAIN.on()) return BRAIN.pick(sx, sy);
   const p = toWorld(sx, sy), nodeScale = Math.sqrt(1 / R.scale);
   for (let i = R.nodes.length - 1; i >= 0; i--) { const n = R.nodes[i], r = nodeSize(n) * nodeScale + 2 / R.scale; if ((n.x - p.x) ** 2 + (n.y - p.y) ** 2 <= r * r) return n; }
   return null;
@@ -702,16 +733,18 @@ canvas.addEventListener("pointerdown", e => {
   const P = pos(e);
   const n = pick(P.x, P.y);
   down = {x: P.x, y: P.y, node: n, panX: R.panX, panY: R.panY, click: true};
-  if (n) R.drag = n; canvas.classList.add("dragging"); changedFrame();
+  if (n && !BRAIN.on()) R.drag = n; canvas.classList.add("dragging"); changedFrame();
 });
 canvas.addEventListener("pointermove", e => {
   const P = pos(e);
   if (down) {
     const dx = P.x - down.x, dy = P.y - down.y; if (dx*dx + dy*dy > 25) down.click = false;
     if (R.drag) { const p = toWorld(P.x, P.y); R.drag.fx = p.x; R.drag.fy = p.y; sim.kick(0.3); sim.alphaTarget = 0.3; }
+    else if (BRAIN.on()) { if (!down.click) BRAIN.drag(down, dx, dy, e); }
     else { R.autoFit = false; R.focusTo = null; R.panX = down.panX + dx; R.panY = down.panY + dy; }
     changedFrame(); return;
   }
+  BRAIN.touch();
   const n = pick(P.x, P.y);
   if (n !== R.hover) { R.hover = n; canvas.style.cursor = n ? "pointer" : ""; showInfo(n); changedFrame(); }
 });
@@ -728,6 +761,7 @@ canvas.addEventListener("pointerleave", () => { if (!down && R.hover) { R.hover 
 canvas.addEventListener("wheel", e => {
   e.preventDefault(); let d = e.deltaY; if (e.deltaMode === 1) d *= 40; else if (e.deltaMode === 2) d *= 800;
   R.autoFit = false; R.focusTo = null; R.targetScale *= Math.pow(1.5, -d / 120);
+  if (BRAIN.on()) { BRAIN.touch(); BRAIN.userView = R.targetScale > BRAIN.fitScale() * 1.15; }
   if (R.targetScale < R.scale) { R.zoomX = R.zoomY = null; } else { const P = pos(e); R.zoomX = P.x; R.zoomY = P.y; }
   changedFrame();
 }, {passive: false});
@@ -747,7 +781,7 @@ function showInfo(n){
   if (!n) { info.innerHTML = `Узлов: <b>${R.nodes.length}</b> · связей: <b>${R.links.length}</b>`; return; }
   const kinds = {"": "заметка", focused: "центр", tag: "тег", unresolved: "нет такой заметки", attachment: "вложение"};
   const hint = n.type === "unresolved" ? " · клик откроет заметку, где она упомянута" : "";
-  info.innerHTML = `<b>${escapeHtml(displayName(n.id))}</b> — ${kinds[n.type] || n.type}${hint} · исходящих ${Object.keys(n.forward).length}, входящих ${Object.keys(n.reverse).length}<br>${escapeHtml(n.id)}`;
+  info.innerHTML = `<b>${escapeHtml(displayName(n.id))}</b> — ${kinds[n.type] || n.type}${hint} ${BRAIN.on() && n.b && n.b.reg >= 0 ? " · " + BRAIN.M.names[n.b.reg] : ""} · исходящих ${Object.keys(n.forward).length}, входящих ${Object.keys(n.reverse).length}<br>${escapeHtml(n.id)}`;
   if (CONF_BY_NOTE[n.id]) info.innerHTML += `<br><span style="color:#ef4444;font-weight:600">⚠ ${confWord(CONF_BY_NOTE[n.id].length)}</span>`;
 }
 const escapeHtml = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -806,6 +840,7 @@ function syncUI(){
   for (const k of BOOL) $(k).checked = !!opt[k];
   for (const k of NUM_RENDER.concat(NUM_FORCE)) $(k).value = opt[k];
   $("localJumps").value = opt.localJumps; $("localJumpsV").textContent = opt.localJumps;
+  $("theme").value = opt.theme; $("shape").value = BRAIN.on() ? "brain" : "flat"; $("brainSolid").value = opt.brainSolid; for (const k of ["brainSpin", "brainPulse", "brainLabels"]) $(k).checked = !!opt[k];
   $("search").value = opt.search; $("mode").value = opt.mode; $("localBox").hidden = opt.mode !== "local";
   const sel = $("localFile"); if (RAW && sel.options.length === 0) for (const f of RAW.files) if (isMd(f.path)) sel.add(new Option(displayName(f.path) + "  (" + f.path + ")", f.path));
   if (opt.localFile) sel.value = opt.localFile;
@@ -831,6 +866,7 @@ function confPick(note){
   const c = CONFLICTS.find(x => x.note === note); if (!c) return;
   R.confSel = note; const ns = [...new Set(c.between)].map(id => R.lookup[id]).filter(Boolean);
   R.hits = ns.length ? new Set(ns.map(n => n.id)) : null; renderConflicts();
+  if (ns.length && BRAIN.on()) { BRAIN.show(ns); return; }
   if (ns.length) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of ns) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
@@ -863,9 +899,13 @@ $("mode").addEventListener("change", e => { opt.mode = e.target.value; if (opt.m
 let searchTimer = null;
 $("search").addEventListener("input", e => { opt.search = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(() => { render(); saveOptions(); }, 250); });
 $("addGroup").onclick = () => { opt.colorGroups.push({query: "", color: "#e11d48"}); renderGroups(); };
-$("btnToggle").onclick = () => $("panel").classList.toggle("closed");
-$("btnReset").onclick = () => { const keep = {mode: opt.mode, localFile: opt.localFile}; opt = Object.assign({}, DEFAULTS, keep); syncUI(); applyForces(); render(); saveOptions(); };
+$("btnToggle").onclick = () => { $("panel").classList.toggle("closed"); if (BRAIN.on() && !BRAIN.userView) BRAIN.fit(); };
+$("btnReset").onclick = () => { const keep = {mode: opt.mode, localFile: opt.localFile, shape: opt.shape, theme: opt.theme}; opt = Object.assign({}, DEFAULTS, keep); syncUI(); applyForces(); render(); saveOptions(); };
 $("btnTimelapse").onclick = timelapse;
+$("theme").onchange = e => BRAIN.setTheme(e.target.value);
+$("shape").onchange = e => BRAIN.toggle(e.target.value);
+$("brainSolid").oninput = e => { opt.brainSolid = +e.target.value; changedFrame(); saveOptions(); };
+for (const k of ["brainSpin", "brainPulse", "brainLabels"]) $(k).onchange = e => { opt[k] = e.target.checked; BRAIN.lastTouch = 0; changedFrame(); saveOptions(); };
 $("btnFit").onclick = () => fitView(false);
 $("showConflicts").onchange = e => { opt.showConflicts = e.target.checked; renderConflicts(); changedFrame(); saveOptions(); };
 $("showResolvedConflicts").onchange = e => { opt.showResolvedConflicts = e.target.checked; renderConflicts(); changedFrame(); saveOptions(); };
@@ -899,10 +939,11 @@ function load(raw){
   if (RAW) { const known = new Set(TYPE_LIST.map(t => t.k)); opt.hiddenTypes = (opt.hiddenTypes || []).filter(k => known.has(k)); }
   document.body.classList.toggle("empty", !RAW);
   if (RAW) { $("title").textContent = RAW.title || "Граф"; document.title = RAW.title || "Граф заметок"; }
-  syncUI(); applyForces(); render(); if (RAW) { R.lastRadius = 0; fitView(true); R.autoFit = true; trailLoad(); }
+  BRAIN.layout(true); BRAIN.apply();
+  syncUI(); applyForces(); render(); if (RAW) { R.lastRadius = 0; fitView(true); R.autoFit = !BRAIN.on(); trailLoad(); }
 }
 // Обновление данных той же папки: узлы остаются на местах, новые появляются рядом с соседями
-function update(raw){ PULSE.updates++; RAW = raw; indexTypes(); $("localFile").innerHTML = ""; syncUI(); render(); }
+function update(raw){ PULSE.updates++; RAW = raw; indexTypes(); BRAIN.layout(false); $("localFile").innerHTML = ""; syncUI(); render(); }
 
 /* ---------- Публичный API для встраивания ---------- */
 /* ---- окно поиска по смыслу ---- */
@@ -912,7 +953,7 @@ function semOpen(){
   $("sem").hidden = false; SEM.open = true; const q = $("semQ"); q.focus(); q.select();
   if (!q.value) semStatus(semNative() ? "Поиск по смыслу: опишите тему, мысль или вопрос — найдутся заметки, даже если таких слов в них нет." : "Поиск по названиям заметок.");
 }
-function semClose(){ R.confSel = null; renderConflicts(); $("sem").classList.remove("docked"); $("sem").hidden = true; SEM.open = false; R.hits = null; R.semSel = null; R.focusTo = null; changedFrame(); }
+function semClose(){ if (BRAIN.on()) requestAnimationFrame(() => BRAIN.fit()); R.confSel = null; renderConflicts(); $("sem").classList.remove("docked"); $("sem").hidden = true; SEM.open = false; R.hits = null; R.semSel = null; R.focusTo = null; changedFrame(); }
 function semStatus(t){ $("semStatus").textContent = t || ""; }
 function semQuery(){
   const q = $("semQ").value.trim(); clearTimeout(SEM.timer);
@@ -961,6 +1002,7 @@ function freeArea(){
 }
 function semFitHits(){
   const ns = SEM.items.map(it => R.lookup[it.path]).filter(Boolean); if (!ns.length) return;
+  if (BRAIN.on()) { BRAIN.show(ns); return; }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const n of ns) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
   const r = Math.max(x1 - x0, y1 - y0) / 2 + 120;
@@ -1042,7 +1084,7 @@ let PULSE = {frames: 0, ticks: 0, renders: 0, updates: 0};
 window.__pulse = () => { const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph; if (!h) return;
   let last = performance.now();
   setInterval(() => { const now = performance.now(); h.postMessage({action: "log", text: JSON.stringify(Object.assign({dt: Math.round(now - last), alpha: +sim.alpha.toFixed(3), scale: +R.scale.toFixed(3), nodes: R.nodes.length}, PULSE))}); last = now; PULSE = {frames: 0, ticks: 0, renders: 0, updates: 0}; }, 1000); };
-window.ObsidianGraph = { load, onReturn, openSemantic: semOpen, toggleSemantic(){ SEM.open ? semClose() : semOpen(); }, closeSemantic: semClose, semanticResults: semResults, update, fitView, render,
+window.ObsidianGraph = { load, toggleShape: v => BRAIN.toggle(v), setTheme: v => BRAIN.setTheme(v, true), onReturn, openSemantic: semOpen, toggleSemantic(){ SEM.open ? semClose() : semOpen(); }, closeSemantic: semClose, semanticResults: semResults, update, fitView, render,
   clickNode(id){ const n = R.lookup[id]; if (n) onNodeClick(n, {}); return !!n; },
   topNode(){ return R.nodes.slice().sort((a, b) => b.weight - a.weight)[0]?.id; },
   async fps(ms = 3000, kick = true){
@@ -1067,9 +1109,10 @@ window.ObsidianGraph = { load, onReturn, openSemantic: semOpen, toggleSemantic()
     return out;
   }, setFocus(id){ R.focus = id; render(); }, options: () => opt, setOptions(o){ Object.assign(opt, o); syncUI(); applyForces(); render(); saveOptions(); } };
 
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); changedFrame(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { BRAIN.theme(); BRAIN.data(); changedFrame(); });
 window.addEventListener("resize", resize);
-readColors(); resize(); load(RAW);
+try { BRAIN.init(); } catch (e) { console.error("вид «Мозг» недоступен:", e); BRAIN.ready = false; }
+BRAIN.theme(); BRAIN.tellTheme(); resize(); load(RAW);
 </script>
 </body>
 </html>

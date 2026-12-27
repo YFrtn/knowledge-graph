@@ -37,37 +37,7 @@ enum Semantic {
         return t.trimmingCharacters(in: CharacterSet(charactersIn: " …."))
     }
 
-    /// Держит индекс DigUp свежим без самого DigUp: после изменений в папке (и при открытии)
-    /// запускает «digup index» — он доиндексирует только новое и изменённое, обычно за пару секунд.
-    private static var syncing: Set<String> = []
-    private static var again: Set<String> = []
-    private static var timers: [String: DispatchWorkItem] = [:]
-    static func scheduleSync(_ folder: String, after delay: Double = 8) {
-        guard helper != nil, covers(folder) else { return }
-        timers[folder]?.cancel()
-        let w = DispatchWorkItem { sync(folder) }
-        timers[folder] = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
-    }
-    private static func sync(_ folder: String) {
-        guard let helper else { return }
-        if syncing.contains(folder) { again.insert(folder); return }
-        syncing.insert(folder)
-        let d = UserDefaults(suiteName: digupID)
-        let code = (d?.stringArray(forKey: "codeRoots") ?? []).contains { folder == $0 || folder.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
-        DispatchQueue.global(qos: .utility).async {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: helper)
-            p.arguments = ["index"] + (code ? ["--code"] : []) + [folder]
-            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-            p.qualityOfService = .utility
-            try? p.run(); p.waitUntilExit()
-            DispatchQueue.main.async {
-                syncing.remove(folder)
-                if again.remove(folder) != nil { sync(folder) }
-            }
-        }
-    }
+    // Индексацию «Граф» не запускает: ею управляет только сам DigUp, иначе его пауза и исключения папок не действуют.
 
     struct Hit { let path: String; let score: Double; let excerpt: String }
 

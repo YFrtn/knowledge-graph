@@ -306,7 +306,7 @@ function semResults(seq, items, status){
   // совпадения по названию: все слова запроса есть в названии заметки (ё = е).
   // Нужны и рядом с поиском по смыслу: только что созданную заметку DigUp ещё не проиндексировал.
   const norm = s => s.toLowerCase().replace(/ё/g, "е");
-  const words = norm($("semQ").value).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1);
+  const words = norm($("semQ").value).split(/[^\\p{L}\\p{N}]+/u).filter(w => w.length > 1);
   const byTitle = words.length ? R.nodes.filter(n => n.type !== "unresolved" && n.type !== "tag" &&
     words.every(w => norm(displayName(n.id)).includes(w))).map(n => ({path: n.id, excerpt: ""})) : [];
   if (items === null) items = byTitle.slice(0, 40);   // поиск по смыслу недоступен: только по названиям
@@ -695,6 +695,74 @@ rep('''  if (down.click && n) onNodeClick(n, e);''', '''  if (down.click && n) o
   else if (down.click && !n) confClear();''')
 # поиск по смыслу не должен оставлять подсветку выбранного противоречия
 rep('''function semClose(){ $("sem").classList.remove("docked");''', '''function semClose(){ R.confSel = null; renderConflicts(); $("sem").classList.remove("docked");''')
+
+# ---------- вид «Мозг» (engine/brain.js, модель в engine/brain-data.js) ----------
+rep('</style>', """#stage{z-index:1}
+#brain{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#brain[hidden],#labels[hidden]{display:none}
+#labels{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:1;color:var(--text);-webkit-font-smoothing:antialiased}
+#labels>div{position:absolute;left:0;top:0;white-space:nowrap}
+#labels>div[hidden]{display:none}
+#labels .nl{padding:1px 5px;border-radius:5px;background:color-mix(in srgb,var(--bg) 66%,transparent)}
+#labels .rl{padding:0 6px;border-radius:6px;box-sizing:border-box}
+#labels .rl b,#labels .rl span{display:block;overflow:hidden;text-overflow:ellipsis;line-height:17px}
+#labels .rl b{font-size:13.5px;font-weight:600}
+#labels .rl span{font-size:12px;font-weight:500}
+#labels .rl.l{text-align:right}
+body.brain{--bg:#05070d;--panel:#0e121c;--border:#232a3a;--graph-highlight:#ffb547;--graph-circle:#ffb547;--text:#e6ebf7;--muted:#8c97ad;color:var(--text);background:radial-gradient(ellipse 70% 75% at 45% 46%,#121a2c 0%,#090d17 48%,#04060b 100%)}
+:root[data-theme="light"] body.brain{--bg:#f3f6fc;--panel:#ffffff;--border:#d9e0ee;--graph-highlight:#c2570c;--graph-circle:#c2570c;--text:#1a2234;--muted:#58647d;background:radial-gradient(ellipse 70% 75% at 45% 46%,#ffffff 0%,#f1f5fc 50%,#e2e9f5 100%)}
+</style>""")
+rep('<script>\n"use strict";', '<script src="brain-data.js"></script>\n<script src="brain.js"></script>\n<script>\n"use strict";')
+rep('      <div class="row"><label>Вид</label><select id="mode"', """      <div class="row"><label>Форма</label><select id="shape" style="width:150px" title="⌘B"><option value="brain">Мозг</option><option value="flat">Плоский граф</option></select></div>
+      <div class="row"><label>Тема</label><select id="theme" style="width:150px"><option value="auto">Как в системе</option><option value="light">Светлая</option><option value="dark">Темная</option></select></div>
+      <div class="row"><label>Вид</label><select id="mode\"""")
+rep('    <details open><summary>Фильтры</summary>', """    <details id="brainBox" open hidden><summary>Мозг</summary>
+      <div class="row"><label>Плотность ткани</label><input id="brainSolid" type="range" min="0" max="1" step="0.01"></div>
+      <div class="row"><label>Медленно вращать</label><input id="brainSpin" type="checkbox"></div>
+      <div class="row"><label>Импульсы по связям</label><input id="brainPulse" type="checkbox"></div>
+      <div class="row"><label>Названия областей</label><input id="brainLabels" type="checkbox"></div>
+    </details>
+    <details open><summary>Фильтры</summary>""")
+rep('<details><summary>Силы</summary>', '<details id="forcesBox"><summary>Силы</summary>')
+rep('timelapseSpeed:"mid"', 'timelapseSpeed:"mid", shape:"brain", theme:"auto", brainSolid:0, brainSpin:true, brainPulse:false, brainLabels:true')
+# настройки, которые Ералы подобрал и утвердил: кнопка сброса возвращает к ним
+rep('textFadeMultiplier:0, nodeSizeMultiplier:1, lineSizeMultiplier:1', 'textFadeMultiplier:-0.4, nodeSizeMultiplier:0.48, lineSizeMultiplier:0.1')
+rep('colorByType:false', 'colorByType:true')
+rep('const cs = getComputedStyle(document.documentElement)', 'const cs = getComputedStyle(document.body)')
+# физика плоского графа в этом виде не нужна
+rep('  simTimer = null;\n', '  simTimer = null; if (BRAIN.on()) { sim.alpha = 0; return; }\n')
+# в «Мозге» участки типов читаются только в цвете: при первом запуске включаем «Цвета по типам» один раз
+rep('let saveTimer = null;\n', 'if (!opt.brainSeen) { opt.brainSeen = true; opt.colorByType = true; }\nlet saveTimer = null;\n')
+rep('  // плавный зум (spec §9)\n', '  if (BRAIN.on()) BRAIN.step();\n  // плавный зум (spec §9)\n')
+rep('function draw(){\n', 'function draw(){\n  if (BRAIN.on()) return BRAIN.draw();\n')
+rep('function pick(sx, sy){\n', 'function pick(sx, sy){\n  if (BRAIN.on()) return BRAIN.pick(sx, sy);\n')
+rep('function fitView(estimate, quiet){\n', 'function fitView(estimate, quiet){\n  if (BRAIN.on()) return BRAIN.fit();\n')
+rep('  if (changed) sim.kick(0.3);\n', '  BRAIN.data();\n  if (changed && !BRAIN.on()) sim.kick(0.3);\n')
+rep('  if (n) R.drag = n; canvas', '  if (n && !BRAIN.on()) R.drag = n; canvas')
+rep('    else { R.autoFit = false; R.focusTo = null; R.panX = down.panX + dx;', '    else if (BRAIN.on()) { if (!down.click) BRAIN.drag(down, dx, dy, e); }\n    else { R.autoFit = false; R.focusTo = null; R.panX = down.panX + dx;')
+rep('  const n = pick(P.x, P.y);\n  if (n !== R.hover)', '  BRAIN.touch();\n  const n = pick(P.x, P.y);\n  if (n !== R.hover)')
+rep('  R.autoFit = false; R.focusTo = null; R.targetScale *= Math.pow(1.5, -d / 120);', '  R.autoFit = false; R.focusTo = null; R.targetScale *= Math.pow(1.5, -d / 120);\n  if (BRAIN.on()) { BRAIN.touch(); BRAIN.userView = R.targetScale > BRAIN.fitScale() * 1.15; }')
+rep('  // держим центр мира в центре окна при любом изменении размера\n', '  if (BRAIN.on() && !BRAIN.userView && oldW) { BRAIN.fit(); R.scale = R.targetScale; BRAIN.fit(); return; }\n  // держим центр мира в центре окна при любом изменении размера\n')
+rep('  R.confSel = note; const ns = [...new Set(c.between)].map(id => R.lookup[id]).filter(Boolean);\n  R.hits = ns.length ? new Set(ns.map(n => n.id)) : null; renderConflicts();\n',
+    '  R.confSel = note; const ns = [...new Set(c.between)].map(id => R.lookup[id]).filter(Boolean);\n  R.hits = ns.length ? new Set(ns.map(n => n.id)) : null; renderConflicts();\n  if (ns.length && BRAIN.on()) { BRAIN.show(ns); return; }\n')
+rep('const ns = SEM.items.map(it => R.lookup[it.path]).filter(Boolean); if (!ns.length) return;\n', 'const ns = SEM.items.map(it => R.lookup[it.path]).filter(Boolean); if (!ns.length) return;\n  if (BRAIN.on()) { BRAIN.show(ns); return; }\n')
+rep('function semClose(){ R.confSel', 'function semClose(){ if (BRAIN.on()) requestAnimationFrame(() => BRAIN.fit()); R.confSel')
+rep('· исходящих ${Object.keys(n.forward).length}', '${BRAIN.on() && n.b && n.b.reg >= 0 ? " · " + BRAIN.M.names[n.b.reg] : ""} · исходящих ${Object.keys(n.forward).length}')
+rep('  $("search").value = opt.search; $("mode").value', '  $("theme").value = opt.theme; $("shape").value = BRAIN.on() ? "brain" : "flat"; $("brainSolid").value = opt.brainSolid; for (const k of ["brainSpin", "brainPulse", "brainLabels"]) $(k).checked = !!opt[k];\n  $("search").value = opt.search; $("mode").value')
+rep('$("btnFit").onclick', '''$("theme").onchange = e => BRAIN.setTheme(e.target.value);
+$("shape").onchange = e => BRAIN.toggle(e.target.value);
+$("brainSolid").oninput = e => { opt.brainSolid = +e.target.value; changedFrame(); saveOptions(); };
+for (const k of ["brainSpin", "brainPulse", "brainLabels"]) $(k).onchange = e => { opt[k] = e.target.checked; BRAIN.lastTouch = 0; changedFrame(); saveOptions(); };
+$("btnFit").onclick''')
+rep('$("btnToggle").onclick = () => $("panel").classList.toggle("closed");', '$("btnToggle").onclick = () => { $("panel").classList.toggle("closed"); if (BRAIN.on() && !BRAIN.userView) BRAIN.fit(); };')
+rep('const keep = {mode: opt.mode, localFile: opt.localFile};', 'const keep = {mode: opt.mode, localFile: opt.localFile, shape: opt.shape, theme: opt.theme};')
+rep('  syncUI(); applyForces(); render(); if (RAW) { R.lastRadius = 0;', '  BRAIN.layout(true); BRAIN.apply();\n  syncUI(); applyForces(); render(); if (RAW) { R.lastRadius = 0;')
+rep('fitView(true); R.autoFit = true; trailLoad();', 'fitView(true); R.autoFit = !BRAIN.on(); trailLoad();')
+rep('RAW = raw; indexTypes(); $("localFile").innerHTML = ""; syncUI(); render(); }', 'RAW = raw; indexTypes(); BRAIN.layout(false); $("localFile").innerHTML = ""; syncUI(); render(); }')
+rep('window.ObsidianGraph = { load,', 'window.ObsidianGraph = { load, toggleShape: v => BRAIN.toggle(v), setTheme: v => BRAIN.setTheme(v, true),')
+rep('readColors(); resize(); load(RAW);', 'try { BRAIN.init(); } catch (e) { console.error("вид «Мозг» недоступен:", e); BRAIN.ready = false; }\nBRAIN.theme(); BRAIN.tellTheme(); resize(); load(RAW);')
+
+rep('addEventListener("change", () => { readColors(); changedFrame(); });', 'addEventListener("change", () => { BRAIN.theme(); BRAIN.data(); changedFrame(); });')
 
 OUT.write_text(s, encoding="utf-8")
 print("ok ->", OUT)

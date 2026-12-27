@@ -51,36 +51,42 @@ enum Opener {
         }
     }
 
-    /// Tolaria держит локальный канал ws://localhost:9710; команда ui_open_note открывает заметку в редакторе.
-    static func openInTolaria(_ path: String, attempt: Int = 0) {
-        let task = URLSession.shared.webSocketTask(with: URL(string: "ws://localhost:9710")!)
-        task.resume()
-        let msg = try! JSONSerialization.data(withJSONObject: ["id": 1, "tool": "ui_open_note", "args": ["path": path]])
-        task.send(.string(String(decoding: msg, as: UTF8.self))) { err in
-            if err != nil {
-                task.cancel()
-                DispatchQueue.main.async {
-                    if attempt == 0 {
-                        // Tolaria не запущена: запускаем и пробуем ещё раз
-                        activateTolaria()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { openInTolaria(path, attempt: 1) }
-                    } else if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: tolariaID) {
-                        NSWorkspace.shared.open([URL(fileURLWithPath: path)], withApplicationAt: app, configuration: .init())
-                    }
-                }
-                return
-            }
-            task.receive { _ in task.cancel(with: .normalClosure, reason: nil) }
-            DispatchQueue.main.async { activateTolaria() }
+    /// Ссылка tolaria://<хранилище>/<путь внутри него>. Имя хранилища строится так же, как в самой Tolaria (src/utils/deepLinks.ts):
+    /// латиница и цифры из названия, а если у нескольких хранилищ вышло одно имя (кириллица даёт «workspace»), добавляется хеш пути.
+    static func tolariaLink(_ path: String) -> URL? {
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/com.tolaria.app/vaults.json")
+        guard let d = try? Data(contentsOf: file), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let list = j["vaults"] as? [[String: Any]] else { return nil }
+        func norm(_ p: String) -> String { var p = p; while p.hasSuffix("/") { p.removeLast() }; return p.lowercased() }
+        func slug(_ v: [String: Any]) -> String {
+            let vp = v["path"] as? String ?? ""
+            var name = ((v["alias"] as? String) ?? (v["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty { name = vp.split(separator: "/").last.map(String.init) ?? "Workspace" }
+            let parts = name.lowercased().unicodeScalars.split { !(("a"..."z").contains($0) || ("0"..."9").contains($0)) }
+            return parts.isEmpty ? "workspace" : parts.map { String(String.UnicodeScalarView($0)) }.joined(separator: "-")
         }
+        var seen = Set<Data>(), vaults: [[String: Any]] = []
+        for v in list { if let vp = v["path"] as? String, !vp.isEmpty, seen.insert(Data(norm(vp).utf8)).inserted { vaults.append(v) } }
+        guard let v = vaults.filter({ path.hasPrefix(norm2($0) + "/") }).max(by: { norm2($0).count < norm2($1).count }) else { return nil }
+        var name = slug(v)
+        if vaults.filter({ slug($0) == name }).count > 1 {
+            var h: UInt32 = 0x811c9dc5
+            for u in norm(v["path"] as! String).unicodeScalars { h ^= u.value; h = h &* 0x01000193 }
+            let t = String(h, radix: 36)
+            name += "-" + String((String(repeating: "0", count: max(0, 6 - t.count)) + t).suffix(6))
+        }
+        let ok = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+        let rel = path.dropFirst(norm2(v).count + 1).split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: ok) ?? "" }
+        return URL(string: "tolaria://\(name)/" + rel.joined(separator: "/"))
     }
+    private static func norm2(_ v: [String: Any]) -> String { var p = v["path"] as? String ?? ""; while p.hasSuffix("/") { p.removeLast() }; return p }
 
-    static func activateTolaria() {
-        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: tolariaID).first {
-            app.activate()
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: tolariaID) {
-            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+    static func openInTolaria(_ path: String) {
+        guard let link = tolariaLink(path), let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: tolariaID) else {
+            // папки нет в списке хранилищ Tolaria: ссылку она не примет, показываем файл
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]); return
         }
+        NSWorkspace.shared.open([link], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
     }
 }
 
@@ -143,10 +149,8 @@ final class FolderGraph: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         let html = Bundle.main.url(forResource: "graph", withExtension: "html")!
         web.loadFileURL(html, allowingReadAccessTo: html.deletingLastPathComponent())
         rescan()
-        Semantic.scheduleSync(folder.path, after: 3)
         watcher = FolderWatcher(path: folder.path) { [weak self] in
             self?.rescan()
-            if let p = self?.folder.path { Semantic.scheduleSync(p) }
         }
     }
 
@@ -161,6 +165,10 @@ final class FolderGraph: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         switch action {
         case "log": FileHandle.standardError.write(("pulse " + (body["text"] as? String ?? "") + "\n").data(using: .utf8)!)
         case "choose": (NSApp.delegate as? AppDelegate)?.addFolder(nil)
+        case "theme": // рамка окна и список папок в той же теме, что и граф; остальные открытые графы тоже
+            let v = body["theme"] as? String ?? "auto"
+            NSApp.appearance = v == "light" ? NSAppearance(named: .aqua) : v == "dark" ? NSAppearance(named: .darkAqua) : nil
+            (NSApp.delegate as? AppDelegate)?.main?.graphs.values.forEach { if $0 !== self { $0.js("window.ObsidianGraph && ObsidianGraph.setTheme('\(v == "light" || v == "dark" ? v : "auto")')") } }
         case "semantic":
             guard let q = body["q"] as? String else { return }
             let seq = body["seq"] as? Int ?? 0
@@ -520,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func fit(_ sender: Any?) { current?.js("ObsidianGraph.fitView(false)") }
     @objc func timelapse(_ sender: Any?) { current?.js("document.getElementById('btnTimelapse').click()") }
     @objc func togglePanel(_ sender: Any?) { current?.js("document.getElementById('btnToggle').click()") }
+    @objc func toggleShape(_ sender: Any?) { current?.js("ObsidianGraph.toggleShape()") }
     @objc func toggleSidebar(_ sender: Any?) { main.split.toggleSidebar(sender) }
     @objc func semanticSearch(_ sender: Any?) { current?.js("ObsidianGraph.toggleSemantic()") }
     @objc func focusSearch(_ sender: Any?) { current?.js("const p=document.getElementById('panel');p.classList.remove('closed');document.getElementById('search').focus()") }
@@ -583,6 +592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sub("Вид", [
             item("Список папок", #selector(toggleSidebar(_:)), "s", [.command, .option]),
             item("Вписать граф в окно", #selector(fit(_:)), "0"),
+            item("Мозг или плоский граф", #selector(toggleShape(_:)), "b"),
             item("Анимация роста", #selector(timelapse(_:)), "p"),
             item("Панель настроек", #selector(togglePanel(_:)), "g"),
             .separator(),
