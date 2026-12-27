@@ -190,11 +190,13 @@ body.brain{--bg:#05070d;--panel:#0e121c;--border:#232a3a;--graph-highlight:#ffb5
 "use strict";
 /* Данные: build_graph.py подставляет сюда JSON вместо null. Формат:
    {title, files:[{path,ctime,mtime}], resolvedLinks:{src:{tgt:n}}, unresolvedLinks:{src:{text:n}}, tags:{src:["#t"]}} */
+/** @type {RawGraph | null} */
 let RAW = /*GRAPH_DATA*/null;
 
 /* ---------- Настройки (spec §3, §4, §8, §10) ---------- */
 const sliderToForce = s => (Math.pow(0.01, 1 - s) - 0.01) / (1 - 0.01);          // F2
 const forceToSlider = v => 1 - Math.log(v * (1 - 0.01) + 0.01) / Math.log(0.01);  // R2
+/** @type {Options} */
 const DEFAULTS = {
   mode:"global", localFile:null, localJumps:1, localForelinks:true, localBacklinks:true, localInterlinks:false,
   search:"", showTags:false, showAttachments:false, hideUnresolved:false, showOrphans:true, colorGroups:[],
@@ -206,12 +208,15 @@ const LS_KEY = "obsidian-graph-options";
 let opt = Object.assign({}, DEFAULTS);
 try { Object.assign(opt, JSON.parse(localStorage.getItem(LS_KEY) || "{}")); } catch(e) {}
 if (!opt.brainSeen) { opt.brainSeen = true; opt.colorByType = true; }
-let saveTimer = null;
+/** @type {any} */ let saveTimer = null;
 function saveOptions(){ clearTimeout(saveTimer); saveTimer = setTimeout(() => { try{ localStorage.setItem(LS_KEY, JSON.stringify(opt)); }catch(e){} }, 100); }
 
+const native = () => window.webkit?.messageHandlers?.graph;   // приложение; в обычном браузере его нет
 const isMd = p => /\.md$/i.test(p);
 const displayName = id => id.startsWith("#") ? id : ((RAW && RAW.titles && RAW.titles[id]) || id.split("/").pop().replace(/\.md$/i, ""));
 const typeOf = p => (RAW && RAW.types && RAW.types[p]) || "";
+// для фильтра, цвета и участка мозга: у заметки без типа тоже есть ключ, иначе она выпадает из «Скрыть»
+const typeKey = p => /** @type {TypeKey} */ (typeOf(p) || "Без типа");
 
 /* ---------- Поиск и группы ---------- */
 function makeQuery(q){
@@ -233,18 +238,21 @@ function makeQuery(q){
   };
 }
 const PALETTE = ["#5b8def","#e8873a","#3fb27f","#d9577a","#9b6bd9","#c9a227","#2fa8b5","#e06c4c","#7d8b99","#6aa84f","#b85fc0","#4f7fbf","#d4865a","#58a6a6","#a3785f","#8f9e3d"];
-let TYPE_LIST = [], TYPE_COLOR = {};
+/** @type {{k: TypeKey, n: number}[]} */ let TYPE_LIST = [];
+/** @type {Record<string, string>} */ let TYPE_COLOR = {};
 function indexTypes(){
   indexConflicts();
   TYPE_LIST = []; TYPE_COLOR = {};
   if (!RAW || !RAW.types || !Object.keys(RAW.types).length) return;
-  const cnt = {}; for (const f of RAW.files) if (isMd(f.path)) { const t = typeOf(f.path) || "Без типа"; cnt[t] = (cnt[t] || 0) + 1; }
-  TYPE_LIST = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).map(k => ({k, n: cnt[k]}));
+  const cnt = {}; for (const f of RAW.files) if (isMd(f.path)) { const t = typeKey(f.path); cnt[t] = (cnt[t] || 0) + 1; }
+  TYPE_LIST = /** @type {TypeKey[]} */ (Object.keys(cnt)).sort((a, b) => cnt[b] - cnt[a]).map(k => ({k, n: cnt[k]}));
   const given = RAW.typeColors || {};
   TYPE_LIST.forEach((t, i) => TYPE_COLOR[t.k] = given[t.k] || PALETTE[i % PALETTE.length]);
 }
-const typeColor = t => TYPE_COLOR[t || "Без типа"] || null;
-let CONFLICTS = [], CONF_BY_NOTE = {};
+/** @param {TypeKey} t */
+const typeColor = t => TYPE_COLOR[t] || null;
+/** @type {Conflict[]} */ let CONFLICTS = [];
+/** @type {Record<string, Conflict[]>} */ let CONF_BY_NOTE = {};
 const confOpen = c => !c.status || c.status.toLowerCase().replace(/ё/g, "е") === "открыто";
 function indexConflicts(){
   CONFLICTS = (RAW && Array.isArray(RAW.conflicts)) ? RAW.conflicts.filter(c => c && Array.isArray(c.between)) : []; CONF_BY_NOTE = {};
@@ -254,14 +262,15 @@ const confWord = n => { const a = n % 10, b = n % 100; return n + " " + (a === 1
 const hexToInt = h => parseInt(h.replace("#", ""), 16);
 
 /* ---------- Сбор узлов и связей (spec §3) ---------- */
+/** @param {RawGraph} raw @param {Options} o @param {number} progression */
 function buildGlobal(raw, o, progression){
   const resolved = raw.resolvedLinks || {}, unresolved = raw.unresolvedLinks || {}, tagsOf = raw.tags || {};
   const search = makeQuery(o.search);
-  const groups = (o.colorGroups || []).map(g => ({q: makeQuery(g.query), color: g.color})).filter(g => g.q);
-  const fileColor = (p) => { for (const g of groups) if (g.q.matchFile(p, tagsOf[p])) return g.color; return o.colorByType ? typeColor(typeOf(p)) : null; };
+  const groups = (o.colorGroups || []).flatMap(g => { const q = makeQuery(g.query); return q ? [{q, color: g.color}] : []; });
+  const fileColor = (p) => { for (const g of groups) if (g.q.matchFile(p, tagsOf[p])) return g.color; return o.colorByType ? typeColor(typeKey(p)) : null; };
   const tagColor = (t) => { for (const g of groups) if (g.q.matchTag(t)) return g.color; return null; };
   const hidden = new Set(o.hiddenTypes || []);
-  const passFile = p => (!hidden.size || !hidden.has(typeOf(p) || "Без типа") || p === o.localFile) && (!search || p === o.localFile || search.matchFile(p, tagsOf[p]));
+  const passFile = p => (!hidden.size || !hidden.has(typeKey(p)) || p === o.localFile) && (!search || p === o.localFile || search.matchFile(p, tagsOf[p]));
   const passTag = t => !search || search.matchTag(t);
 
   const tagCase = {};
@@ -272,7 +281,9 @@ function buildGlobal(raw, o, progression){
     const born = {}; for (const f of raw.files) born[f.path] = Math.min(f.ctime || Infinity, f.mtime || Infinity);
     files.sort((a, b) => born[a] - born[b]);
   }
-  const nodes = {}; let count = 0, stopAt = "";
+  const nodes = {}; let count = 0;
+  /** @type {FilePath | ""} */ let stopAt = "";
+  /** @param {NodeType} type */
   const newNode = (type, color) => { const n = {type, links:{}}; if (color) n.color = color; return n; };
   for (const p of files) {
     const att = !isMd(p);
@@ -309,8 +320,9 @@ function removeOrphans(data){
 }
 
 /* Локальный граф (spec §4) */
+/** @param {GraphDraft} global @param {Options} o */
 function buildLocal(global, o){
-  const src = global.nodes, center = o.localFile, out = {}, weights = {};
+  const src = global.nodes, center = o.localFile || "", out = {}, weights = {};
   weights[center] = 30;
   if (!src[center]) { out[center] = {type:"", links:{}}; return {nodes: out, weights}; }
   out[center] = {type: src[center].type, links:{}};
@@ -332,6 +344,7 @@ function buildLocal(global, o){
 }
 
 /* ---------- Симуляция (spec §8) ---------- */
+/** @type {Simulation} */
 const sim = {
   nodes: [], links: [], alpha: 1, alphaTarget: 0, alphaMin: 0.001, alphaDecay: 1 - Math.pow(0.001, 1/300),
   center: 0.1, linkK: 1, linkDist: 250, repel: -1000, collideR: 60, collideK: 0.5, deg: null,
@@ -368,6 +381,7 @@ function manyBody(ns, strength, theta2, distMin2){
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const n of ns) { if (n.x < x0) x0 = n.x; if (n.x > x1) x1 = n.x; if (n.y < y0) y0 = n.y; if (n.y > y1) y1 = n.y; }
   const size = Math.max(x1 - x0, y1 - y0, 1) + 1;
+  /** @type {any} */
   const root = {x0, y0, size, kids: null, body: null, m: 0, cx: 0, cy: 0};
   const insert = (q, n, depth) => {
     if (!q.kids && !q.body) { q.body = n; return; }
@@ -391,7 +405,7 @@ function manyBody(ns, strength, theta2, distMin2){
   };
   mass(root);
   for (const n of ns) {
-    const stack = [root];
+    /** @type {any[]} */ const stack = [root];
     while (stack.length) {
       const q = stack.pop(); if (!q.m) continue;
       let dx = q.cx - n.x, dy = q.cy - n.y, l = dx*dx + dy*dy;
@@ -435,7 +449,9 @@ function collide(ns, r, k){
 }
 
 /* ---------- Рендерер (spec §5–§7, §9) ---------- */
-const canvas = document.getElementById("stage"), ctx = canvas.getContext("2d");
+const canvas = /** @type {Live<HTMLCanvasElement>} */ (/** @type {unknown} */ (document.getElementById("stage")));
+const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"));
+/** @type {Renderer} */
 const R = {
   nodes: [], lookup: {}, links: [], scale: 1, targetScale: 1, panX: 0, panY: 0, zoomX: null, zoomY: null,
   hover: null, drag: null, colors: {}, idle: 0, w: 0, h: 0, dpr: 1, focus: null,
@@ -449,6 +465,7 @@ function readColors(){
 }
 const nodeSize = n => opt.nodeSizeMultiplier * Math.max(8, Math.min(3 * Math.sqrt(n.weight + 1), 30));
 const highlightNode = () => R.drag || R.hover;
+/** @param {GraphNode} n */
 function fillColor(n){
   if (highlightNode() === n) return R.colors.highlight;
   if (n.type === "focused") return R.colors.fillFocused;
@@ -459,6 +476,7 @@ function fillColor(n){
   return R.colors.fill;
 }
 
+/** @param {GraphDraft} data */
 function setData(data){
   const incoming = data.nodes, keep = {}; let maxR2 = 0, changed = false;
   for (const n of R.nodes) { if (incoming[n.id]) { keep[n.id] = true; maxR2 = Math.max(maxR2, n.x*n.x + n.y*n.y); } }
@@ -524,19 +542,24 @@ function resize(){
 const toWorld = (sx, sy) => ({x: (sx - R.panX) / R.scale, y: (sy - R.panY) / R.scale});
 
 // Физика — на своём таймере 60 раз в секунду, независимо от отрисовки (как Web Worker в Obsidian, spec §8).
-let simTimer = null;
+/** @type {any} */ let simTimer = null;
 function simLoop(){
   simTimer = null; if (BRAIN.on()) { sim.alpha = 0; return; }
   if (sim.alpha <= sim.alphaMin || !sim.nodes.length) return;
   const t0 = performance.now();
   sim.tick(); PULSE.ticks++; changedFrame();
-  simTimer = setTimeout(simLoop, Math.max(0, 1000 / 60 - (performance.now() - t0)));
+  askTick(performance.now() - t0);
 }
+// Единственное место, где заказывают simLoop(). spent — сколько занял прошлый шаг: без вычета физика идёт медленнее 60 шагов.
+/** @param {number} spent */
+function askTick(spent){ if (!simTimer) simTimer = setTimeout(simLoop, Math.max(0, 1000 / 60 - spent)); }
 const _kick = sim.kick.bind(sim);
-sim.kick = a => { _kick(a); if (!simTimer) simTimer = setTimeout(simLoop, 1000 / 60); };
+sim.kick = a => { _kick(a); askTick(0); };
 
-let raf = null;
-function changedFrame(){ R.idle = 0; if (!raf) raf = requestAnimationFrame(frame); }
+/** @type {number | null} */ let raf = null;
+// Единственное место, где заказывают frame(): две цепочки кадров когда-то разогнали граф до 2000 кадров в секунду.
+function askFrame(){ if (!raf) raf = requestAnimationFrame(frame); }
+function changedFrame(){ R.idle = 0; askFrame(); }
 function frame(){
   raf = null; PULSE.frames++;
   if (sim.alpha <= sim.alphaMin) R.idle++;
@@ -559,7 +582,7 @@ function frame(){
     R.scale = smooth(R.scale, t, 0.85); R.panX = cx - wx * R.scale; R.panY = cy - wy * R.scale; R.idle = 0;
   }
   draw();
-  if (R.idle < 60 && !raf) raf = requestAnimationFrame(frame);
+  if (R.idle < 60) askFrame();
 }
 
 function draw(){
@@ -726,7 +749,7 @@ function pick(sx, sy){
   for (let i = R.nodes.length - 1; i >= 0; i--) { const n = R.nodes[i], r = nodeSize(n) * nodeScale + 2 / R.scale; if ((n.x - p.x) ** 2 + (n.y - p.y) ** 2 <= r * r) return n; }
   return null;
 }
-let down = null;
+/** @type {any} */ let down = null;
 const pos = e => { const r = canvas.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
 canvas.addEventListener("pointerdown", e => {
   try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -765,8 +788,9 @@ canvas.addEventListener("wheel", e => {
   if (R.targetScale < R.scale) { R.zoomX = R.zoomY = null; } else { const P = pos(e); R.zoomX = P.x; R.zoomY = P.y; }
   changedFrame();
 }, {passive: false});
+const tagOf = t => t instanceof HTMLElement ? t.tagName : "";
 window.addEventListener("keydown", e => {
-  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (tagOf(e.target) === "INPUT" || tagOf(e.target) === "SELECT") return;
   const k = e.shiftKey ? 1.1 : 1.03, step = (e.shiftKey ? 3 : 1) * 40;
   if (e.key === "+" || e.key === "=") { R.targetScale *= k; R.zoomX = R.zoomY = null; }
   else if (e.key === "-") { R.targetScale /= k; R.zoomX = R.zoomY = null; }
@@ -776,7 +800,7 @@ window.addEventListener("keydown", e => {
   e.preventDefault(); changedFrame();
 });
 
-const info = document.getElementById("info");
+const info = /** @type {HTMLElement} */ (document.getElementById("info"));
 function showInfo(n){
   if (!n) { info.innerHTML = `Узлов: <b>${R.nodes.length}</b> · связей: <b>${R.links.length}</b>`; return; }
   const kinds = {"": "заметка", focused: "центр", tag: "тег", unresolved: "нет такой заметки", attachment: "вложение"};
@@ -785,31 +809,42 @@ function showInfo(n){
   if (CONF_BY_NOTE[n.id]) info.innerHTML += `<br><span style="color:#ef4444;font-weight:600">⚠ ${confWord(CONF_BY_NOTE[n.id].length)}</span>`;
 }
 const escapeHtml = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+/** @param {GraphNode} n @returns {n is FileNode} */
+const isFile = n => n.type !== "unresolved" && n.type !== "tag";
+/** Новый вид узла без ветки здесь — ошибка типов: функция обязана вернуть действие для каждого.
+    @param {GraphNode} n @returns {ClickAction} */
+function clickAction(n){
+  switch (n.type) {
+    case "": case "focused": case "attachment": return {do: "open", path: n.id, note: ""};
+    case "tag": return {do: "filter", query: "tag:" + n.id};
+    case "unresolved": {
+      // своей заметки нет: открываем заметку, в которой эта ссылка стоит (самую связанную, если их несколько)
+      const src = Object.keys(n.reverse).map(id => R.lookup[id]).filter(Boolean).filter(isFile).sort((a, b) => b.weight - a.weight)[0];
+      if (!src) return {do: "explain", text: " · такой заметки нет, и ни одна видимая заметка на неё не ссылается"};
+      return {do: "open", path: src.id, note: ` · отдельной заметки нет, открыта «${escapeHtml(displayName(src.id))}», где она упомянута`};
+    }
+  }
+}
+/** @param {GraphNode} n @param {{metaKey?: boolean, ctrlKey?: boolean, altKey?: boolean}} e */
 function onNodeClick(n, e){
   // Клик: в локальном режиме — сделать узел центром; иначе — событие для внешнего кода.
   if (opt.mode === "local" && n.type !== "tag" && n.type !== "unresolved") { opt.localFile = n.id; syncUI(); render(); saveOptions(); }
   window.dispatchEvent(new CustomEvent("graph:open", {detail: {id: n.id, type: n.type, newTab: e.metaKey || e.ctrlKey}}));
-  if (n.type === "tag") { opt.search = "tag:" + n.id; $("search").value = opt.search; render(); saveOptions(); return; }
-  let path = n.id, note = "";
-  if (n.type === "unresolved") {
-    // своей заметки нет: открываем заметку, в которой эта ссылка стоит (самую связанную, если их несколько)
-    const src = Object.keys(n.reverse).map(id => R.lookup[id]).filter(m => m && m.type !== "unresolved" && m.type !== "tag")
-      .sort((a, b) => b.weight - a.weight)[0];
-    if (!src) return;
-    path = src.id; note = ` · отдельной заметки нет, открыта «${escapeHtml(displayName(src.id))}», где она упомянута`;
-  }
-  const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph;
-  if (native) { native.postMessage({action: "open", path, reveal: !!(e.metaKey || e.altKey)}); if (!(e.metaKey || e.altKey)) trailAdd(path); if (note) info.innerHTML = `<b>${escapeHtml(displayName(n.id))}</b>${note}`; }
+  const act = clickAction(n);
+  if (act.do === "filter") { opt.search = act.query; $("search").value = opt.search; render(); saveOptions(); return; }
+  if (act.do === "explain") { info.innerHTML = `<b>${escapeHtml(displayName(n.id))}</b>${act.text}`; return; }
+  const {path, note} = act, app = native();
+  if (app) { app.postMessage({action: "open", path, reveal: !!(e.metaKey || e.altKey)}); if (!(e.metaKey || e.altKey)) trailAdd(path); if (note) info.innerHTML = `<b>${escapeHtml(displayName(n.id))}</b>${note}`; }
   else { try { navigator.clipboard.writeText(path); } catch (_) {} info.innerHTML = `<b>${escapeHtml(displayName(path))}</b> · путь скопирован<br>${escapeHtml(path)}`; }
 }
 
 /* ---------- Сборка и перерисовка ---------- */
 let progression = 0;
 function render(){
-  if (!RAW) return; PULSE.renders++; PULSE.from = (new Error().stack || "").split("\n").slice(1, 4).join(" < ");
+  if (!RAW) return 0; PULSE.renders++; PULSE.from = (new Error().stack || "").split("\n").slice(1, 4).join(" < ");
   const local = opt.mode === "local";
   const g = buildGlobal(RAW, Object.assign({}, opt, {localFile: local ? opt.localFile : null}), local ? 0 : progression);
-  let data = g;
+  /** @type {GraphDraft} */ let data = g;
   if (local && opt.localFile) data = buildLocal(g, opt);
   if (!opt.showOrphans) removeOrphans(data);
   const focus = local ? opt.localFile : R.focus;
@@ -832,15 +867,17 @@ async function timelapse(){
 }
 
 /* ---------- Панель ---------- */
-const $ = id => document.getElementById(id);
-const BOOL = ["showTags","showAttachments","hideUnresolved","showOrphans","showArrow","localForelinks","localBacklinks","localInterlinks"];
-const NUM_RENDER = ["textFadeMultiplier","nodeSizeMultiplier","lineSizeMultiplier"];
-const NUM_FORCE = ["centerStrength","repelStrength","linkStrength","linkDistance"];
+/** @type {<K extends keyof PageElements>(id: K) => PageElements[K]} */
+const $ = id => /** @type {any} */ (document.getElementById(id));
+const BOOL = /** @type {const} */ (["showTags","showAttachments","hideUnresolved","showOrphans","showArrow","localForelinks","localBacklinks","localInterlinks"]);
+const NUM_RENDER = /** @type {const} */ (["textFadeMultiplier","nodeSizeMultiplier","lineSizeMultiplier"]);
+const NUM_FORCE = /** @type {const} */ (["centerStrength","repelStrength","linkStrength","linkDistance"]);
+const BRAIN_BOOL = /** @type {const} */ (["brainSpin", "brainPulse", "brainLabels"]);
 function syncUI(){
   for (const k of BOOL) $(k).checked = !!opt[k];
-  for (const k of NUM_RENDER.concat(NUM_FORCE)) $(k).value = opt[k];
-  $("localJumps").value = opt.localJumps; $("localJumpsV").textContent = opt.localJumps;
-  $("theme").value = opt.theme; $("shape").value = BRAIN.on() ? "brain" : "flat"; $("brainSolid").value = opt.brainSolid; for (const k of ["brainSpin", "brainPulse", "brainLabels"]) $(k).checked = !!opt[k];
+  for (const k of [...NUM_RENDER, ...NUM_FORCE]) $(k).value = opt[k];
+  $("localJumps").value = opt.localJumps; $("localJumpsV").textContent = String(opt.localJumps);
+  $("theme").value = opt.theme; $("shape").value = BRAIN.on() ? "brain" : "flat"; $("brainSolid").value = opt.brainSolid; for (const k of BRAIN_BOOL) $(k).checked = !!opt[k];
   $("search").value = opt.search; $("mode").value = opt.mode; $("localBox").hidden = opt.mode !== "local";
   const sel = $("localFile"); if (RAW && sel.options.length === 0) for (const f of RAW.files) if (isMd(f.path)) sel.add(new Option(displayName(f.path) + "  (" + f.path + ")", f.path));
   if (opt.localFile) sel.value = opt.localFile;
@@ -857,7 +894,7 @@ function renderConflicts(){
   $("showConflicts").checked = !!opt.showConflicts; $("showResolvedConflicts").checked = !!opt.showResolvedConflicts;
   if (R.confSel && !CONFLICTS.some(c => c.note === R.confSel)) R.confSel = null;
   const list = CONFLICTS.filter(c => confOpen(c) || opt.showResolvedConflicts)
-    .sort((a, b) => confOpen(b) - confOpen(a));
+    .sort((a, b) => Number(confOpen(b)) - Number(confOpen(a)));
   $("conflicts").innerHTML = list.length ? list.map(c => `<div class="conf ${confOpen(c) ? "" : "done"} ${R.confSel === c.note ? "on" : ""}" data-note="${escapeHtml(c.note)}" title="${escapeHtml(c.between.map(displayName).join(" ↔ "))} · клик: показать, двойной клик: открыть"><span class="dot"></span><span>${escapeHtml(c.title || displayName(c.note))}</span><span class="n">${escapeHtml(confOpen(c) ? (c.severity || "") : (c.status || ""))}</span></div>`).join("")
     : `<div style="color:var(--muted);font-size:12px;padding:3px 4px">Открытых нет</div>`;
 }
@@ -884,7 +921,7 @@ function renderGroups(){
     const q = document.createElement("input"); q.type = "text"; q.value = g.query; q.placeholder = "запрос, tag:#…";
     const c = document.createElement("input"); c.type = "color"; c.value = g.color;
     const x = document.createElement("button"); x.textContent = "×";
-    let t = null; q.oninput = () => { g.query = q.value; clearTimeout(t); t = setTimeout(() => { render(); saveOptions(); }, 250); };
+    /** @type {any} */ let t = null; q.oninput = () => { g.query = q.value; clearTimeout(t); t = setTimeout(() => { render(); saveOptions(); }, 250); };
     c.oninput = () => { g.color = c.value; render(); saveOptions(); };
     x.onclick = () => { opt.colorGroups.splice(i, 1); renderGroups(); render(); saveOptions(); };
     row.append(q, c, x); box.append(row);
@@ -893,10 +930,10 @@ function renderGroups(){
 for (const k of BOOL) $(k).addEventListener("change", e => { opt[k] = e.target.checked; if (k === "showArrow") changedFrame(); else render(); saveOptions(); });
 for (const k of NUM_RENDER) $(k).addEventListener("input", e => { opt[k] = +e.target.value; changedFrame(); saveOptions(); });
 for (const k of NUM_FORCE) $(k).addEventListener("input", e => { opt[k] = +e.target.value; applyForces(); saveOptions(); });
-$("localJumps").addEventListener("input", e => { opt.localJumps = +e.target.value; $("localJumpsV").textContent = opt.localJumps; render(); saveOptions(); });
+$("localJumps").addEventListener("input", e => { opt.localJumps = +e.target.value; $("localJumpsV").textContent = String(opt.localJumps); render(); saveOptions(); });
 $("localFile").addEventListener("change", e => { opt.localFile = e.target.value; render(); saveOptions(); });
 $("mode").addEventListener("change", e => { opt.mode = e.target.value; if (opt.mode === "local" && !opt.localFile) opt.localFile = $("localFile").value; syncUI(); render(); saveOptions(); });
-let searchTimer = null;
+/** @type {any} */ let searchTimer = null;
 $("search").addEventListener("input", e => { opt.search = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(() => { render(); saveOptions(); }, 250); });
 $("addGroup").onclick = () => { opt.colorGroups.push({query: "", color: "#e11d48"}); renderGroups(); };
 $("btnToggle").onclick = () => { $("panel").classList.toggle("closed"); if (BRAIN.on() && !BRAIN.userView) BRAIN.fit(); };
@@ -905,35 +942,35 @@ $("btnTimelapse").onclick = timelapse;
 $("theme").onchange = e => BRAIN.setTheme(e.target.value);
 $("shape").onchange = e => BRAIN.toggle(e.target.value);
 $("brainSolid").oninput = e => { opt.brainSolid = +e.target.value; changedFrame(); saveOptions(); };
-for (const k of ["brainSpin", "brainPulse", "brainLabels"]) $(k).onchange = e => { opt[k] = e.target.checked; BRAIN.lastTouch = 0; changedFrame(); saveOptions(); };
+for (const k of BRAIN_BOOL) $(k).onchange = e => { opt[k] = e.target.checked; BRAIN.lastTouch = 0; changedFrame(); saveOptions(); };
 $("btnFit").onclick = () => fitView(false);
 $("showConflicts").onchange = e => { opt.showConflicts = e.target.checked; renderConflicts(); changedFrame(); saveOptions(); };
 $("showResolvedConflicts").onchange = e => { opt.showResolvedConflicts = e.target.checked; renderConflicts(); changedFrame(); saveOptions(); };
 $("conflicts").addEventListener("click", e => { const el = e.target.closest(".conf"); if (el) confPick(el.dataset.note); });
 $("conflicts").addEventListener("dblclick", e => { const el = e.target.closest(".conf"); if (!el) return;
-  const path = el.dataset.note, native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph;
-  if (native) { native.postMessage({action: "open", path, reveal: false}); trailAdd(path); }
+  const path = CONFLICTS.find(c => c.note === el.dataset.note)?.note, app = native(); if (!path) return;
+  if (app) { app.postMessage({action: "open", path, reveal: false}); trailAdd(path); }
   else { try { navigator.clipboard.writeText(path); } catch (_) {} info.innerHTML = `<b>${escapeHtml(displayName(path))}</b> · путь скопирован<br>${escapeHtml(path)}`; } });
 $("timelapseSpeed").onchange = e => { opt.timelapseSpeed = e.target.value; saveOptions(); };
 $("colorByType").onchange = e => { opt.colorByType = e.target.checked; render(); renderTypes(); saveOptions(); };
-$("types").addEventListener("click", e => { const el = e.target.closest(".type"); if (!el) return; const k = el.dataset.k;
+$("types").addEventListener("click", e => { const el = e.target.closest(".type"); const k = el && TYPE_LIST.find(t => t.k === el.dataset.k)?.k; if (!k) return;
   const h = new Set(opt.hiddenTypes);
   if (e.altKey || e.metaKey) { opt.hiddenTypes = TYPE_LIST.map(t => t.k).filter(x => x !== k); }
   else { h.has(k) ? h.delete(k) : h.add(k); opt.hiddenTypes = [...h]; }
   renderTypes(); render(); saveOptions(); });
 $("typesAll").onclick = () => { opt.hiddenTypes = []; renderTypes(); render(); saveOptions(); };
 $("typesNone").onclick = () => { opt.hiddenTypes = TYPE_LIST.map(t => t.k); renderTypes(); render(); saveOptions(); };
-const askNative = action => { const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph; if (h) h.postMessage({action}); };
-$("btnChoose").onclick = () => askNative("choose");
+$("btnChoose").onclick = () => native()?.postMessage({action: "choose"});
 
 /* ---------- Загрузка файла перетаскиванием ---------- */
 window.addEventListener("dragover", e => { e.preventDefault(); });
 
 window.addEventListener("drop", async e => {
   e.preventDefault(); document.body.classList.remove("dragover");
-  const f = e.dataTransfer.files[0]; if (!f) return;
-  try { load(JSON.parse(await f.text())); } catch (err) { alert("Не удалось прочитать JSON: " + err.message); }
+  const f = e.dataTransfer?.files[0]; if (!f) return;
+  try { load(JSON.parse(await f.text())); } catch (err) { alert("Не удалось прочитать JSON: " + err); }
 });
+/** @param {RawGraph | null} raw */
 function load(raw){
   RAW = raw; R.nodes = []; R.links = []; $("localFile").innerHTML = ""; indexTypes();
   if (RAW) { const known = new Set(TYPE_LIST.map(t => t.k)); opt.hiddenTypes = (opt.hiddenTypes || []).filter(k => known.has(k)); }
@@ -943,15 +980,16 @@ function load(raw){
   syncUI(); applyForces(); render(); if (RAW) { R.lastRadius = 0; fitView(true); R.autoFit = !BRAIN.on(); trailLoad(); }
 }
 // Обновление данных той же папки: узлы остаются на местах, новые появляются рядом с соседями
+/** @param {RawGraph} raw */
 function update(raw){ PULSE.updates++; RAW = raw; indexTypes(); BRAIN.layout(false); $("localFile").innerHTML = ""; syncUI(); render(); }
 
 /* ---------- Публичный API для встраивания ---------- */
 /* ---- окно поиска по смыслу ---- */
+/** @type {SearchState} */
 const SEM = {seq: 0, items: [], sel: -1, timer: null, open: false};
-const semNative = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph;
 function semOpen(){
   $("sem").hidden = false; SEM.open = true; const q = $("semQ"); q.focus(); q.select();
-  if (!q.value) semStatus(semNative() ? "Поиск по смыслу: опишите тему, мысль или вопрос — найдутся заметки, даже если таких слов в них нет." : "Поиск по названиям заметок.");
+  if (!q.value) semStatus(native() ? "Поиск по смыслу: опишите тему, мысль или вопрос — найдутся заметки, даже если таких слов в них нет." : "Поиск по названиям заметок.");
 }
 function semClose(){ if (BRAIN.on()) requestAnimationFrame(() => BRAIN.fit()); R.confSel = null; renderConflicts(); $("sem").classList.remove("docked"); $("sem").hidden = true; SEM.open = false; R.hits = null; R.semSel = null; R.focusTo = null; changedFrame(); }
 function semStatus(t){ $("semStatus").textContent = t || ""; }
@@ -960,17 +998,19 @@ function semQuery(){
   if (!q) { SEM.items = []; semRender(); R.hits = null; changedFrame(); return; }
   SEM.timer = setTimeout(() => {
     const seq = ++SEM.seq;
-    if (semNative()) { semStatus("ищу по смыслу…"); semNative().postMessage({action: "semantic", q, seq}); }
-    else semResults(seq, R.nodes.filter(n => displayName(n.id).toLowerCase().includes(q.toLowerCase())).slice(0, 40).map(n => ({path: n.id, excerpt: ""})), "");
+    const app = native();
+    if (app) { semStatus("ищу по смыслу…"); app.postMessage({action: "semantic", q, seq}); }
+    else semResults(seq, R.nodes.filter(isFile).filter(n => displayName(n.id).toLowerCase().includes(q.toLowerCase())).slice(0, 40).map(n => ({path: n.id, excerpt: ""})), "");
   }, 350);
 }
+/** @param {number} seq @param {SearchHit[] | null} items @param {string} status */
 function semResults(seq, items, status){
   if (seq !== SEM.seq) return;
   // совпадения по названию: все слова запроса есть в названии заметки (ё = е).
   // Нужны и рядом с поиском по смыслу: только что созданную заметку DigUp ещё не проиндексировал.
   const norm = s => s.toLowerCase().replace(/ё/g, "е");
   const words = norm($("semQ").value).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1);
-  const byTitle = words.length ? R.nodes.filter(n => n.type !== "unresolved" && n.type !== "tag" &&
+  const byTitle = words.length ? R.nodes.filter(isFile).filter(n =>
     words.every(w => norm(displayName(n.id)).includes(w))).map(n => ({path: n.id, excerpt: ""})) : [];
   if (items === null) items = byTitle.slice(0, 40);   // поиск по смыслу недоступен: только по названиям
   else {
@@ -987,7 +1027,7 @@ function semResults(seq, items, status){
 function semRender(){
   const all = SEM.items.length ? `<div class="sem-item sem-all ${SEM.sel === -1 ? "on" : ""}" data-i="-1">◎ Общий вид<span class="n">все найденные: ${SEM.items.length} · ↑</span></div>` : "";
   $("semList").innerHTML = all + SEM.items.map((it, i) => {
-    const t = typeOf(it.path), c = typeColor(t) || "var(--graph-node)";
+    const t = typeOf(it.path), c = typeColor(typeKey(it.path)) || "var(--graph-node)";
     return `<div class="sem-item ${i === SEM.sel ? "on" : ""}" data-i="${i}"><div class="t"><span class="dot" style="background:${c}"></span>${escapeHtml(displayName(it.path))}<span class="ty">${escapeHtml(t)}</span></div>${it.excerpt ? `<div class="x">${escapeHtml(it.excerpt)}</div>` : ""}</div>`;
   }).join("");
   const on = $("semList").querySelector(".on"); if (on) on.scrollIntoView({block: "nearest"});
@@ -1015,7 +1055,7 @@ function semPick(i, open){
   SEM.sel = i; semRender();
   const n = R.lookup[SEM.items[i].path]; if (!n) return;
   R.focusTo = n; R.targetScale = Math.max(R.scale, 0.9); R.zoomX = freeArea().cx; R.zoomY = R.h / 2; R.autoFit = false; changedFrame();
-  if (open) { const h = semNative(); if (h) { h.postMessage({action: "open", path: n.id, reveal: false}); trailAdd(n.id); } }
+  if (open) { const h = native(); if (h) { h.postMessage({action: "open", path: SEM.items[i].path, reveal: false}); trailAdd(SEM.items[i].path); } }
 }
 $("semQ").addEventListener("input", semQuery);
 function semKeys(e){
@@ -1029,22 +1069,24 @@ function semKeys(e){
 }
 document.addEventListener("keydown", e => {
   if (!SEM.open) return;
-  const t = e.target; if (t && t !== $("semQ") && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+  const t = e.target; if (t && t !== $("semQ") && ["INPUT", "SELECT", "TEXTAREA"].includes(tagOf(t))) return;
   if (semKeys(e)) { e.stopImmediatePropagation(); return; }
   // после клика по графу печать снова идёт в строку поиска
   if (t !== $("semQ") && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) $("semQ").focus({preventScroll: true});
 }, true);
-$("semList").addEventListener("click", e => { const el = e.target.closest(".sem-item"); if (el) { semPick(+el.dataset.i, false); $("semQ").focus({preventScroll: true}); } });
-$("semList").addEventListener("mouseover", e => { const el = e.target.closest(".sem-item"); const it = el && SEM.items[+el.dataset.i]; const n = it ? R.lookup[it.path] : null; if (n !== R.hover) { R.hover = n; changedFrame(); } });
+$("semList").addEventListener("click", e => { const el = e.target.closest(".sem-item"); if (el) { semPick(Number(el.dataset.i), false); $("semQ").focus({preventScroll: true}); } });
+$("semList").addEventListener("mouseover", e => { const el = e.target.closest(".sem-item"); const it = el && SEM.items[Number(el.dataset.i)]; const n = it ? R.lookup[it.path] : null; if (n !== R.hover) { R.hover = n; changedFrame(); } });
 $("semList").addEventListener("mouseleave", () => { if (R.hover) { R.hover = null; changedFrame(); } });
-$("semList").addEventListener("dblclick", e => { const el = e.target.closest(".sem-item"); if (el) semPick(+el.dataset.i, true); });
+$("semList").addEventListener("dblclick", e => { const el = e.target.closest(".sem-item"); if (el) semPick(Number(el.dataset.i), true); });
 window.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); SEM.open ? semClose() : semOpen(); } else if (e.key === "Escape" && SEM.open) semClose(); });
 
 /* ---- след: какие заметки открывали и в каком порядке ---- */
+/** @type {TrailState} */
 const TRAIL = {ids: [], last: null, beaconUntil: 0, pending: false};
 const trailKey = () => "graf-trail:" + ((RAW && (RAW.root || RAW.title)) || "");
 function trailSave(){ try { localStorage.setItem(trailKey(), JSON.stringify(TRAIL.ids)); } catch (_) {} }
-function trailLoad(){ try { TRAIL.ids = JSON.parse(localStorage.getItem(trailKey()) || "[]").filter(id => RAW.files.some(f => f.path === id)); } catch (_) { TRAIL.ids = []; } TRAIL.last = TRAIL.ids[TRAIL.ids.length - 1] || null; trailRender(); }
+function trailLoad(){ try { TRAIL.ids = JSON.parse(localStorage.getItem(trailKey()) || "[]").filter(id => RAW?.files.some(f => f.path === id)); } catch (_) { TRAIL.ids = []; } TRAIL.last = TRAIL.ids[TRAIL.ids.length - 1] || null; trailRender(); }
+/** @param {FilePath} id */
 function trailAdd(id){
   TRAIL.ids = TRAIL.ids.filter(x => x !== id); TRAIL.ids.push(id); if (TRAIL.ids.length > 8) TRAIL.ids.shift();
   TRAIL.last = id; TRAIL.pending = true; TRAIL.view = {s: R.targetScale, x: R.panX, y: R.panY, w: R.w, h: R.h};
@@ -1065,8 +1107,8 @@ $("trail").addEventListener("click", e => {
   if (e.target.closest(".x")) { TRAIL.ids = []; TRAIL.last = null; trailSave(); trailRender(); changedFrame(); return; }
   const c = e.target.closest(".chip"); if (c) trailFly(c.dataset.id);
 });
-$("trail").addEventListener("dblclick", e => { const c = e.target.closest(".chip"); const h = semNative(); if (c && h) { h.postMessage({action: "open", path: c.dataset.id, reveal: false}); trailAdd(c.dataset.id); } });
-$("trail").addEventListener("mouseover", e => { const c = e.target.closest(".chip"); const n = c ? R.lookup[c.dataset.id] : null; if (n !== R.hover) { R.hover = n; changedFrame(); } });
+$("trail").addEventListener("dblclick", e => { const c = e.target.closest(".chip"), id = c && TRAIL.ids.find(x => x === c.dataset.id), h = native(); if (id && h) { h.postMessage({action: "open", path: id, reveal: false}); trailAdd(id); } });
+$("trail").addEventListener("mouseover", e => { const c = e.target.closest(".chip"); const n = c ? R.lookup[c.dataset.id ?? ""] : null; if (n !== R.hover) { R.hover = n; changedFrame(); } });
 $("trail").addEventListener("mouseleave", () => { if (R.hover) { R.hover = null; changedFrame(); } });
 // вернулись в окно после открытия заметки — камера прилетает к ней, заметка пульсирует
 function onReturn(){
@@ -1081,7 +1123,7 @@ function onReturn(){
 window.addEventListener("focus", onReturn);
 
 let PULSE = {frames: 0, ticks: 0, renders: 0, updates: 0};
-window.__pulse = () => { const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph; if (!h) return;
+window.__pulse = () => { const h = native(); if (!h) return;
   let last = performance.now();
   setInterval(() => { const now = performance.now(); h.postMessage({action: "log", text: JSON.stringify(Object.assign({dt: Math.round(now - last), alpha: +sim.alpha.toFixed(3), scale: +R.scale.toFixed(3), nodes: R.nodes.length}, PULSE))}); last = now; PULSE = {frames: 0, ticks: 0, renders: 0, updates: 0}; }, 1000); };
 window.ObsidianGraph = { load, toggleShape: v => BRAIN.toggle(v), setTheme: v => BRAIN.setTheme(v, true), onReturn, openSemantic: semOpen, toggleSemantic(){ SEM.open ? semClose() : semOpen(); }, closeSemantic: semClose, semanticResults: semResults, update, fitView, render,
@@ -1090,7 +1132,7 @@ window.ObsidianGraph = { load, toggleShape: v => BRAIN.toggle(v), setTheme: v =>
   async fps(ms = 3000, kick = true){
     if (kick) sim.kick(0.6);
     let n = 0, worst = 0, last = performance.now(); const t0 = last;
-    await new Promise(res => { const f = () => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; n++; if (now - t0 < ms) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
+    await new Promise(/** @param {(v?: unknown) => void} res */ res => { const f = () => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; n++; if (now - t0 < ms) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
     return {fps: +(n / (ms / 1000)).toFixed(1), worstFrameMs: +worst.toFixed(1), scale: +R.scale.toFixed(3), alpha: +sim.alpha.toFixed(3)};
   },
   bench(){

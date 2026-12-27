@@ -1,0 +1,5 @@
+id: page-calls-are-listed
+valid:
+  - "func call(_ c: PageCall) { web.evaluateJavaScript(c.rawValue) }"
+invalid:
+  - "func fit() { web.evaluateJavaScript(\"ObsidianGraph.fitView(false)\") }"

@@ -1,0 +1,11 @@
+id: one-frame-chain
+language: JavaScript
+severity: error
+message: frame() заказывает только askFrame()
+note: Второй requestAnimationFrame(frame) плодит цепочки кадров; однажды их стало ~2000 в секунду, и программа зависла.
+rule:
+  any:
+    - pattern: $CALL($$$A)
+      has: {field: arguments, has: {kind: identifier, regex: ^frame$}}
+    - pattern: frame()
+  not: {inside: {kind: function_declaration, has: {field: name, regex: ^askFrame$}, stopBy: end}}

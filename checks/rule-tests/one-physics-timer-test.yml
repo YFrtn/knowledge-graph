@@ -1,0 +1,8 @@
+id: one-physics-timer
+valid:
+  - "function askTick(spent){ if (!simTimer) simTimer = setTimeout(simLoop, Math.max(0, 1000 / 60 - spent)); }"
+  - "function simLoop(){ sim.tick(); askTick(performance.now() - t0); }"
+invalid:
+  - "function simLoop(){ sim.tick(); simTimer = setTimeout(simLoop, 1000 / 60); }"
+  - "function askTick(){ requestAnimationFrame(simLoop); }"
+  - "function frame(){ raf = null; if (sim.alpha > sim.alphaMin) { sim.tick(); R.idle = 0; } draw(); }"

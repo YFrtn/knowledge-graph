@@ -1,0 +1,6 @@
+id: build-is-self-contained
+valid:
+  - "SRC = HERE / 'base.html'"
+invalid:
+  - "SRC = Path.home() / '.claude/skills/obsidian-graph/assets/graph.html'"
+  - "p = os.path.expanduser('~/x')"

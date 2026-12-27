@@ -1,5 +1,7 @@
 .DS_Store
 app/build/
+build.noindex/
+node_modules/
 *.app/
 /*.png
 ПРОТИВОРЕЧИЯ-ЗАДАЧА.md

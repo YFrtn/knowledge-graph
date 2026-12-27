@@ -1,0 +1,10 @@
+id: build-is-self-contained
+language: Python
+severity: error
+message: Сборка берёт файлы только из репозитория
+note: patch.py читал страницу из навыка в домашней папке, и на другом Mac сборка падала.
+rule:
+  any:
+    - pattern: Path.home()
+    - pattern: $X.expanduser($$$A)
+    - {kind: string, regex: '^["'']~/'}

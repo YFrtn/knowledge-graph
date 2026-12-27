@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Достраивает эталонный граф Obsidian (из навыка obsidian-graph) под Tolaria и приложение.
-Запуск: python3 patch.py  ->  перезаписывает engine/graph.html из чистой копии навыка."""
+"""Достраивает эталонный граф Obsidian (engine/base.html, копия страницы навыка obsidian-graph) под Tolaria и приложение.
+Запуск: python3 patch.py          ->  перезаписывает engine/graph.html;
+        python3 patch.py --check  ->  ничего не пишет, падает, если graph.html правили руками или забыли пересобрать."""
+import sys
 from pathlib import Path
 
-SRC = Path.home() / ".claude/skills/obsidian-graph/assets/graph.html"
-OUT = Path(__file__).resolve().parent / "graph.html"
+HERE = Path(__file__).resolve().parent
+SRC = HERE / "base.html"   # лежит в репозитории: сборка не зависит от того, что установлено на этом Mac
+OUT = HERE / "graph.html"
 s = SRC.read_text(encoding="utf-8")
 
 
-def rep(old, new, count=1):
+def rep(old, new):
+    """Заменяет ровно одно место. Ноль или два совпадения — ошибка, а не тихая замена не там."""
     global s
-    assert s.count(old) >= 1, "не найдено: " + old[:70]
-    s = s.replace(old, new, count)
+    n = s.count(old)
+    if n != 1:
+        sys.exit(f"patch.py: совпадений {n}, а нужно одно: {old[:90]!r}")
+    s = s.replace(old, new)
 
 
 # ---------- панель ----------
@@ -764,5 +770,159 @@ rep('readColors(); resize(); load(RAW);', 'try { BRAIN.init(); } catch (e) { con
 
 rep('addEventListener("change", () => { readColors(); changedFrame(); });', 'addEventListener("change", () => { BRAIN.theme(); BRAIN.data(); changedFrame(); });')
 
-OUT.write_text(s, encoding="utf-8")
-print("ok ->", OUT)
+# ========== типы и единственные точки входа: на них держатся проверки из checks/ ==========
+# ---------- состояние страницы с типами (см. checks/types.d.ts) ----------
+rep('let RAW = /*GRAPH_DATA*/null;', '/** @type {RawGraph | null} */\nlet RAW = /*GRAPH_DATA*/null;')
+rep('const DEFAULTS = {', '/** @type {Options} */\nconst DEFAULTS = {')
+rep('const sim = {\n', '/** @type {Simulation} */\nconst sim = {\n')
+rep('const R = {\n', '/** @type {Renderer} */\nconst R = {\n')
+rep('const SEM = {seq: 0', '/** @type {SearchState} */\nconst SEM = {seq: 0')
+rep('const TRAIL = {ids: []', '/** @type {TrailState} */\nconst TRAIL = {ids: []')
+rep('let CONFLICTS = [], CONF_BY_NOTE = {};', '/** @type {Conflict[]} */ let CONFLICTS = [];\n/** @type {Record<string, Conflict[]>} */ let CONF_BY_NOTE = {};')
+rep('let TYPE_LIST = [], TYPE_COLOR = {};', '/** @type {{k: TypeKey, n: number}[]} */ let TYPE_LIST = [];\n/** @type {Record<string, string>} */ let TYPE_COLOR = {};')
+rep('const canvas = document.getElementById("stage"), ctx = canvas.getContext("2d");',
+    'const canvas = /** @type {Live<HTMLCanvasElement>} */ (/** @type {unknown} */ (document.getElementById("stage")));\n'
+    'const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"));')
+rep('const info = document.getElementById("info");', 'const info = /** @type {HTMLElement} */ (document.getElementById("info"));')
+rep('const $ = id => document.getElementById(id);',
+    '/** @type {<K extends keyof PageElements>(id: K) => PageElements[K]} */\nconst $ = id => /** @type {any} */ (document.getElementById(id));')
+rep('let down = null;\n', '/** @type {any} */ let down = null;\n')
+rep('let raf = null;\n', '/** @type {number | null} */ let raf = null;\n')
+rep('let simTimer = null;\n', '/** @type {any} */ let simTimer = null;\n')
+rep('let searchTimer = null;\n', '/** @type {any} */ let searchTimer = null;\n')
+rep('let saveTimer = null;\n', '/** @type {any} */ let saveTimer = null;\n')
+
+# ---------- приложение: одно место, где берётся мост ----------
+rep('const askNative = action => { const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph; if (h) h.postMessage({action}); };\n', '')
+rep('$("btnChoose").onclick = () => askNative("choose");', '$("btnChoose").onclick = () => native()?.postMessage({action: "choose"});')
+rep('const semNative = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph;\n', '')
+rep('const isMd = p =>', 'const native = () => window.webkit?.messageHandlers?.graph;   // приложение; в обычном браузере его нет\nconst isMd = p =>')
+rep('semStatus(semNative() ? "Поиск по смыслу: опишите', 'semStatus(native() ? "Поиск по смыслу: опишите')
+rep('    if (semNative()) { semStatus("ищу по смыслу…"); semNative().postMessage(', '    const app = native();\n    if (app) { semStatus("ищу по смыслу…"); app.postMessage(')
+rep('if (open) { const h = semNative(); if (h) { h.postMessage({action: "open", path: n.id, reveal: false}); trailAdd(n.id); } }',
+    'if (open) { const h = native(); if (h) { h.postMessage({action: "open", path: SEM.items[i].path, reveal: false}); trailAdd(SEM.items[i].path); } }')
+rep('const c = e.target.closest(".chip"); const h = semNative(); if (c && h) { h.postMessage({action: "open", path: c.dataset.id, reveal: false}); trailAdd(c.dataset.id); } });',
+    'const c = e.target.closest(".chip"), id = c && TRAIL.ids.find(x => x === c.dataset.id), h = native(); if (id && h) { h.postMessage({action: "open", path: id, reveal: false}); trailAdd(id); } });')
+rep('window.__pulse = () => { const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph; if (!h) return;', 'window.__pulse = () => { const h = native(); if (!h) return;')
+
+# ---------- тип заметки: «Без типа» — такой же ключ, как остальные ----------
+rep('const typeOf = p => (RAW && RAW.types && RAW.types[p]) || "";',
+    'const typeOf = p => (RAW && RAW.types && RAW.types[p]) || "";\n'
+    '// для фильтра, цвета и участка мозга: у заметки без типа тоже есть ключ, иначе она выпадает из «Скрыть»\n'
+    'const typeKey = p => /** @type {TypeKey} */ (typeOf(p) || "Без типа");')
+rep('const cnt = {}; for (const f of RAW.files) if (isMd(f.path)) { const t = typeOf(f.path) || "Без типа"; cnt[t] = (cnt[t] || 0) + 1; }\n  TYPE_LIST = Object.keys(cnt).sort(',
+    'const cnt = {}; for (const f of RAW.files) if (isMd(f.path)) { const t = typeKey(f.path); cnt[t] = (cnt[t] || 0) + 1; }\n  TYPE_LIST = /** @type {TypeKey[]} */ (Object.keys(cnt)).sort(')
+rep('const typeColor = t => TYPE_COLOR[t || "Без типа"] || null;', '/** @param {TypeKey} t */\nconst typeColor = t => TYPE_COLOR[t] || null;')
+rep('return o.colorByType ? typeColor(typeOf(p)) : null; };', 'return o.colorByType ? typeColor(typeKey(p)) : null; };')
+rep('!hidden.has(typeOf(p) || "Без типа")', '!hidden.has(typeKey(p))')
+rep('const t = typeOf(it.path), c = typeColor(t) || "var(--graph-node)";', 'const t = typeOf(it.path), c = typeColor(typeKey(it.path)) || "var(--graph-node)";')
+rep('if (!el) return; const k = el.dataset.k;\n', 'const k = el && TYPE_LIST.find(t => t.k === el.dataset.k)?.k; if (!k) return;\n')
+
+# ---------- кадры: заказывает только askFrame, поэтому вторая цепочка появиться не может ----------
+rep('function changedFrame(){ R.idle = 0; if (!raf) raf = requestAnimationFrame(frame); }',
+    '// Единственное место, где заказывают frame(): две цепочки кадров когда-то разогнали граф до 2000 кадров в секунду.\n'
+    'function askFrame(){ if (!raf) raf = requestAnimationFrame(frame); }\n'
+    'function changedFrame(){ R.idle = 0; askFrame(); }')
+rep('  if (R.idle < 60 && !raf) raf = requestAnimationFrame(frame);', '  if (R.idle < 60) askFrame();')
+# то же для физики: один таймер, время самого шага вычитается из паузы
+rep('  simTimer = setTimeout(simLoop, Math.max(0, 1000 / 60 - (performance.now() - t0)));\n}',
+    '  askTick(performance.now() - t0);\n}\n'
+    '// Единственное место, где заказывают simLoop(). spent — сколько занял прошлый шаг: без вычета физика идёт медленнее 60 шагов.\n'
+    '/** @param {number} spent */\n'
+    'function askTick(spent){ if (!simTimer) simTimer = setTimeout(simLoop, Math.max(0, 1000 / 60 - spent)); }')
+rep('sim.kick = a => { _kick(a); if (!simTimer) simTimer = setTimeout(simLoop, 1000 / 60); };', 'sim.kick = a => { _kick(a); askTick(0); };')
+
+# ---------- клик: сначала решаем, что делать (все виды узлов перечислены), потом делаем ----------
+rep('function onNodeClick(n, e){', '''/** @param {GraphNode} n @returns {n is FileNode} */
+const isFile = n => n.type !== "unresolved" && n.type !== "tag";
+/** Новый вид узла без ветки здесь — ошибка типов: функция обязана вернуть действие для каждого.
+    @param {GraphNode} n @returns {ClickAction} */
+function clickAction(n){
+  switch (n.type) {
+    case "": case "focused": case "attachment": return {do: "open", path: n.id, note: ""};
+    case "tag": return {do: "filter", query: "tag:" + n.id};
+    case "unresolved": {
+      // своей заметки нет: открываем заметку, в которой эта ссылка стоит (самую связанную, если их несколько)
+      const src = Object.keys(n.reverse).map(id => R.lookup[id]).filter(Boolean).filter(isFile).sort((a, b) => b.weight - a.weight)[0];
+      if (!src) return {do: "explain", text: " · такой заметки нет, и ни одна видимая заметка на неё не ссылается"};
+      return {do: "open", path: src.id, note: ` · отдельной заметки нет, открыта «${escapeHtml(displayName(src.id))}», где она упомянута`};
+    }
+  }
+}
+/** @param {GraphNode} n @param {{metaKey?: boolean, ctrlKey?: boolean, altKey?: boolean}} e */
+function onNodeClick(n, e){''')
+rep('''  if (n.type === "tag") { opt.search = "tag:" + n.id; $("search").value = opt.search; render(); saveOptions(); return; }
+  let path = n.id, note = "";
+  if (n.type === "unresolved") {
+    // своей заметки нет: открываем заметку, в которой эта ссылка стоит (самую связанную, если их несколько)
+    const src = Object.keys(n.reverse).map(id => R.lookup[id]).filter(m => m && m.type !== "unresolved" && m.type !== "tag")
+      .sort((a, b) => b.weight - a.weight)[0];
+    if (!src) return;
+    path = src.id; note = ` · отдельной заметки нет, открыта «${escapeHtml(displayName(src.id))}», где она упомянута`;
+  }
+  const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph;
+  if (native) { native.postMessage(''', '''  const act = clickAction(n);
+  if (act.do === "filter") { opt.search = act.query; $("search").value = opt.search; render(); saveOptions(); return; }
+  if (act.do === "explain") { info.innerHTML = `<b>${escapeHtml(displayName(n.id))}</b>${act.text}`; return; }
+  const {path, note} = act, app = native();
+  if (app) { app.postMessage(''')
+rep('''  const path = el.dataset.note, native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.graph;
+  if (native) { native.postMessage({action: "open", path, reveal: false}); trailAdd(path); }''', '''  const path = CONFLICTS.find(c => c.note === el.dataset.note)?.note, app = native(); if (!path) return;
+  if (app) { app.postMessage({action: "open", path, reveal: false}); trailAdd(path); }''')
+
+# ---------- мелочи, которые tsc иначе не может проверить ----------
+rep('const BOOL = ["showTags","showAttachments","hideUnresolved","showOrphans","showArrow","localForelinks","localBacklinks","localInterlinks"];',
+    'const BOOL = /** @type {const} */ (["showTags","showAttachments","hideUnresolved","showOrphans","showArrow","localForelinks","localBacklinks","localInterlinks"]);')
+rep('const NUM_RENDER = ["textFadeMultiplier","nodeSizeMultiplier","lineSizeMultiplier"];', 'const NUM_RENDER = /** @type {const} */ (["textFadeMultiplier","nodeSizeMultiplier","lineSizeMultiplier"]);')
+rep('const NUM_FORCE = ["centerStrength","repelStrength","linkStrength","linkDistance"];',
+    'const NUM_FORCE = /** @type {const} */ (["centerStrength","repelStrength","linkStrength","linkDistance"]);\nconst BRAIN_BOOL = /** @type {const} */ (["brainSpin", "brainPulse", "brainLabels"]);')
+rep('for (const k of NUM_RENDER.concat(NUM_FORCE)) $(k).value', 'for (const k of [...NUM_RENDER, ...NUM_FORCE]) $(k).value')
+rep('for (const k of ["brainSpin", "brainPulse", "brainLabels"]) $(k).checked = !!opt[k];', 'for (const k of BRAIN_BOOL) $(k).checked = !!opt[k];')
+rep('for (const k of ["brainSpin", "brainPulse", "brainLabels"]) $(k).onchange', 'for (const k of BRAIN_BOOL) $(k).onchange')
+rep('$("localJumpsV").textContent = opt.localJumps;\n  $("theme")', '$("localJumpsV").textContent = String(opt.localJumps);\n  $("theme")')
+rep('$("localJumpsV").textContent = opt.localJumps; render();', '$("localJumpsV").textContent = String(opt.localJumps); render();')
+rep('.sort((a, b) => confOpen(b) - confOpen(a));', '.sort((a, b) => Number(confOpen(b)) - Number(confOpen(a)));')
+rep('  const root = {x0, y0, size,', '  /** @type {any} */\n  const root = {x0, y0, size,')
+rep('const stack = [root];\n    while (stack.length) {\n      const q = stack.pop(); if (!q.m) continue;', '/** @type {any[]} */ const stack = [root];\n    while (stack.length) {\n      const q = stack.pop(); if (!q.m) continue;')
+rep('  let data = g;\n', '  /** @type {GraphDraft} */ let data = g;\n')
+rep('  if (!RAW) return; PULSE.renders++;', '  if (!RAW) return 0; PULSE.renders++;')
+rep('    let t = null; q.oninput', '    /** @type {any} */ let t = null; q.oninput')
+rep('  const f = e.dataTransfer.files[0]; if (!f) return;', '  const f = e.dataTransfer?.files[0]; if (!f) return;')
+rep('alert("Не удалось прочитать JSON: " + err.message);', 'alert("Не удалось прочитать JSON: " + err);')
+rep('window.addEventListener("keydown", e => {\n  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;',
+    'const tagOf = t => t instanceof HTMLElement ? t.tagName : "";\nwindow.addEventListener("keydown", e => {\n  if (tagOf(e.target) === "INPUT" || tagOf(e.target) === "SELECT") return;')
+rep('const t = e.target; if (t && t !== $("semQ") && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;',
+    'const t = e.target; if (t && t !== $("semQ") && ["INPUT", "SELECT", "TEXTAREA"].includes(tagOf(t))) return;')
+rep('.filter(id => RAW.files.some(f => f.path === id)); }', '.filter(id => RAW?.files.some(f => f.path === id)); }')
+rep('await new Promise(res => { const f = () => {', 'await new Promise(/** @param {(v?: unknown) => void} res */ res => { const f = () => {')
+
+rep('if (el) { semPick(+el.dataset.i, false);', 'if (el) { semPick(Number(el.dataset.i), false);')
+rep('if (el) semPick(+el.dataset.i, true);', 'if (el) semPick(Number(el.dataset.i), true);')
+rep('const it = el && SEM.items[+el.dataset.i];', 'const it = el && SEM.items[Number(el.dataset.i)];')
+rep('const c = e.target.closest(".chip"); const n = c ? R.lookup[c.dataset.id] : null;', 'const c = e.target.closest(".chip"); const n = c ? R.lookup[c.dataset.id ?? ""] : null;')
+
+# ---------- типы входных данных и функций, через которые ходят пути файлов ----------
+rep('function buildGlobal(raw, o, progression){', '/** @param {RawGraph} raw @param {Options} o @param {number} progression */\nfunction buildGlobal(raw, o, progression){')
+rep('  const newNode = (type, color) => {', '  /** @param {NodeType} type */\n  const newNode = (type, color) => {')
+rep('function buildLocal(global, o){', '/** @param {GraphDraft} global @param {Options} o */\nfunction buildLocal(global, o){')
+rep('function setData(data){', '/** @param {GraphDraft} data */\nfunction setData(data){')
+rep('function fillColor(n){', '/** @param {GraphNode} n */\nfunction fillColor(n){')
+rep('function load(raw){', '/** @param {RawGraph | null} raw */\nfunction load(raw){')
+rep('function update(raw){', '/** @param {RawGraph} raw */\nfunction update(raw){')
+rep('function semResults(seq, items, status){', '/** @param {number} seq @param {SearchHit[] | null} items @param {string} status */\nfunction semResults(seq, items, status){')
+rep('function trailAdd(id){', '/** @param {FilePath} id */\nfunction trailAdd(id){')
+rep('const byTitle = words.length ? R.nodes.filter(n => n.type !== "unresolved" && n.type !== "tag" &&\n    words.every(', 'const byTitle = words.length ? R.nodes.filter(isFile).filter(n =>\n    words.every(')
+rep('R.nodes.filter(n => displayName(n.id).toLowerCase().includes(q.toLowerCase()))', 'R.nodes.filter(isFile).filter(n => displayName(n.id).toLowerCase().includes(q.toLowerCase()))')
+
+rep('const groups = (o.colorGroups || []).map(g => ({q: makeQuery(g.query), color: g.color})).filter(g => g.q);',
+    'const groups = (o.colorGroups || []).flatMap(g => { const q = makeQuery(g.query); return q ? [{q, color: g.color}] : []; });')
+rep('const nodes = {}; let count = 0, stopAt = "";', 'const nodes = {}; let count = 0;\n  /** @type {FilePath | ""} */ let stopAt = "";')
+rep('const src = global.nodes, center = o.localFile, out', 'const src = global.nodes, center = o.localFile || "", out')
+
+if "--check" in sys.argv:
+    if OUT.read_text(encoding="utf-8") != s:
+        sys.exit("patch.py: engine/graph.html не совпадает со сборкой. Правьте patch.py и запустите python3 engine/patch.py")
+    print("ok: graph.html собран из base.html")
+else:
+    OUT.write_text(s, encoding="utf-8")
+    print("ok ->", OUT)

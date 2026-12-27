@@ -1,0 +1,5 @@
+id: brain-labels-are-html
+valid:
+  - "ctx.fillText('!', x, y);"
+invalid:
+  - "ctx.fillText(displayName(n.id), x, y);"

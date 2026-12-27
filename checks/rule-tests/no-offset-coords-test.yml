@@ -1,0 +1,6 @@
+id: no-offset-coords
+valid:
+  - "const P = pos(e);"
+invalid:
+  - "const n = pick(e.offsetX, e.offsetY);"
+  - "const {offsetX, offsetY} = e;"

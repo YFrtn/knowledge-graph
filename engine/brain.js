@@ -4,6 +4,7 @@
    Рисует WebGL2 под прозрачным #stage; подсветка, путь и противоречия рисуются поверх на #stage,
    а подписи лежат в #labels обычным текстом страницы: на холсте WebKit рисует буквы с размытыми краями.
    Приём: каждый кадр n.x / n.y = проекция узла, поэтому поиск, камера и клики основной страницы работают без изменений. */
+/** @type {Brain} */
 const BRAIN = {
   ready: false, yaw: -0.95, pitch: 0.12, tYaw: null, tPitch: null, lastTouch: 0, userView: false, place: new Map(), regs: [], dim: 1, t0: performance.now(),
   F: 5200, MIDY: 170,
@@ -127,7 +128,7 @@ const BRAIN = {
     const files = RAW.files.map(f => f.path).filter(isMd), K = this.M.slots.length, res = RAW.resolvedLinks || {};
     const nb = new Map(), link = (a, b) => { let l = nb.get(a); if (!l) nb.set(a, l = []); l.push(b); };
     for (const a in res) for (const b in res[a]) if (a !== b) { link(a, b); link(b, a); }
-    const deg = id => (nb.get(id) || []).length, key = p => typeOf(p) || "Без типа";
+    const deg = id => (nb.get(id) || []).length, key = typeKey;
     const live = new Set(files); for (const [id, p] of this.place) if (!live.has(id)) { this.used[p.slot]--; this.place.delete(id); }
     if (!this.pos) { this.pos = new Float32Array(K * 3); for (let k = 0; k < K; k++) this.pos.set(this.slotPos(k), k * 3); this.reg = Uint8Array.from(this.M.slots, i => this.M.reg[i]); }
     const S = this.pos, cb = this.M.names.length - 2;
@@ -177,7 +178,8 @@ const BRAIN = {
     const c = {}; for (const [id, p] of this.place) { const t = key(id), a = c[t] || (c[t] = [0, 0, 0, 0]); a[0] += p.p[0]; a[1] += p.p[1]; a[2] += p.p[2]; a[3]++; }
     const old = new Map(this.regs.map(r => [r.t, r]));
     for (const r of this.regs) if (!c[r.t] && r.el) r.el.remove();
-    this.regs = Object.keys(c).sort((a, b) => c[b][3] - c[a][3]).slice(0, 22).map(t => { const a = c[t], m = [a[0] / a[3], a[1] / a[3], a[2] / a[3]]; let k = 0, bd = Infinity;
+    this.regs = Object.keys(c).sort((a, b) => c[b][3] - c[a][3]).slice(0, 22).map(t => { const a = c[t], m = [a[0] / a[3], a[1] / a[3], a[2] / a[3]];
+      /** @type {any} */ let k = 0; let bd = Infinity;
       for (const [id, p] of this.place) if (key(id) === t) { const d = (p.p[0]-m[0])**2 + (p.p[1]-m[1])**2 + (p.p[2]-m[2])**2; if (d < bd) { bd = d; k = p; } }
       const mine = [...this.place].filter(([id]) => key(id) === t).map(e => e[1]), step = Math.max(1, Math.floor(mine.length / 24)), pts = [k].concat(mine.filter((_, i) => i % step === 0));
       return Object.assign(old.get(t) || {a: 0, lx: null, ly: null}, {t, n: a[3], p: k.p, nn: k.n, pts}); });
@@ -246,7 +248,7 @@ const BRAIN = {
 
   nodePx(n){ return opt.nodeSizeMultiplier * (1.25 + Math.min(6.5, .40 * Math.sqrt(n.weight))) * Math.pow(Math.max(R.scale, .05) / .38, .62); },
   pick(sx, sy){
-    let best = null, bd = Infinity;
+    /** @type {GraphNode | null} */ let best = null; let bd = Infinity;
     for (const n of R.nodes) { if (n.b && n.b.n && n.front < .02) continue; const dx = n.x * R.scale + R.panX - sx, dy = n.y * R.scale + R.panY - sy, r = this.nodePx(n), d = Math.hypot(dx, dy) - r; if (d < 3.5 && d + (n.b && n.b.n ? 0 : 3) < bd) { bd = d + (n.b && n.b.n ? 0 : 3); best = n; } }
     return best; },
 
@@ -322,7 +324,8 @@ const BRAIN = {
     const fa = freeArea(), L = fa.cx - fa.w / 2 + 14, Rr = fa.cx + fa.w / 2 - 14, zoomed = s > this.fitScale() * 1.6, show = opt.brainLabels && !hl && !hits && !zoomed && fa.w > 560;
     const cols = {l: [], r: []}, edge = 925 * s;
     for (const r of this.regs) { let n = this.spin(r.nn);
-      if (n[2] < .08) { let bz = .3, b = null; for (const q of r.pts) { const z = this.spin(q.n)[2]; if (z > bz) { bz = z; b = q; } } if (b) { r.p = b.p; r.nn = b.n; n = this.spin(b.n); } } // участок большой: переносим выноску на видимую часть
+      if (n[2] < .08) {
+      /** @type {any} */ let b = null; let bz = .3; for (const q of r.pts) { const z = this.spin(q.n)[2]; if (z > bz) { bz = z; b = q; } } if (b) { r.p = b.p; r.nn = b.n; n = this.spin(b.n); } } // участок большой: переносим выноску на видимую часть
       const w = this.flat(r.p); r.sx = X(w); r.sy = Y(w); r.vis = show && n[2] > (r.vis ? .08 : .2) && !(opt.hiddenTypes || []).includes(r.t); if (r.vis) { const mid = R.panX; if (!r.side || (r.side === "l" ? r.sx > mid + 60 : r.sx < mid - 60)) r.side = r.sx < mid ? "l" : "r"; if (cols[r.side].length < 8) cols[r.side].push(r); else r.vis = false; } }
     for (const side of ["l", "r"]) { const c = cols[side].sort((a, b) => a.sy - b.sy), H = 44, y0 = R.panY - 640 * s; let y = -Infinity; c.forEach((r, i) => { r.ty = Math.max(r.sy - 10, y + H, y0); y = r.ty; }); const over = y - (R.panY + 900 * s); if (over > 0) { let b = Infinity; for (let i = c.length - 1; i >= 0; i--) { c[i].ty = Math.min(c[i].ty - (i === c.length - 1 ? over : 0), b - H); b = c[i].ty; } }
       for (const r of c) r.nw = Math.ceil(Math.max(this.textW(r.t, `600 13.5px ${FONT}`), this.textW(noteWord(r.n), `500 12px ${FONT}`))) + 14;
@@ -358,7 +361,7 @@ const BRAIN = {
     opt.theme = v; $("theme").value = v;
     if (!quiet) { saveOptions(); this.tellTheme(); }
     this.theme(); this.data(); changedFrame(); },
-  tellTheme(){ try { window.webkit.messageHandlers.graph.postMessage({action: "theme", theme: opt.theme}); } catch (_) {} },
+  tellTheme(){ native()?.postMessage({action: "theme", theme: opt.theme}); },
   toggle(v){ opt.shape = v || (opt.shape === "brain" ? "flat" : "brain"); saveOptions(); this.apply(); syncUI(); if (this.on()) this.fit(); else { sim.kick(1); fitView(true); R.autoFit = true; } changedFrame(); },
 };
 const focusAlpha = (hl, ns) => hl ? (ns.includes(hl) ? 1 : .2) : (R.confSel ? .25 : .9);

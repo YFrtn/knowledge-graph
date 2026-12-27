@@ -1,0 +1,12 @@
+id: brain-labels-are-html
+language: JavaScript
+severity: error
+files: ["../engine/brain.js", "engine/brain.js"]
+message: Подписи в «Мозге» — элементы #labels, а не текст на холсте
+note: На холсте WebKit рисует буквы с размытыми краями.
+rule:
+  any:
+    - pattern: ctx.fillText($TEXT, $$$REST)
+    - pattern: ctx.strokeText($TEXT, $$$REST)
+constraints:
+  TEXT: {not: {kind: string}}

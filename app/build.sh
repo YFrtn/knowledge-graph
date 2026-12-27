@@ -2,23 +2,24 @@
 # Собирает «Граф знаний.app» и кладёт копию в /Applications.
 set -e
 cd "$(dirname "$0")"
-ROOT=..
-APP="$ROOT/Граф знаний.app"
-BUILD=build
+ROOT="$(cd .. && pwd)"   # полный путь: actool работает через фоновый процесс, и относительный путь он считает от чужой папки
+# Всё собирается в папке *.noindex: Spotlight её не видит, и рядом с установленной программой не появляется вторая.
+BUILD="$ROOT/build.noindex"
+APP="$BUILD/Граф знаний.app"
 mkdir -p "$BUILD"
 
-# graph.html уже лежит готовым; пересобираем, только если есть эталонная страница навыка obsidian-graph
-if [ -f "$HOME/.claude/skills/obsidian-graph/assets/graph.html" ]; then python3 "$ROOT/engine/patch.py" >/dev/null; fi
+python3 -W error "$ROOT/engine/patch.py" >/dev/null
 python3 make_icon.py "$BUILD" >/dev/null
 rm -rf "$BUILD/car" && mkdir -p "$BUILD/car"
 xcrun actool "$BUILD/AppIcon.icon" --compile "$BUILD/car" --platform macosx --minimum-deployment-target 14.0 \
-  --app-icon AppIcon --output-partial-info-plist "$BUILD/car/partial.plist" >/dev/null
+  --app-icon AppIcon --output-partial-info-plist "$BUILD/car/partial.plist" > "$BUILD/actool.log" 2>&1
+[ -f "$BUILD/car/Assets.car" ] || { echo "actool не собрал иконку:"; cat "$BUILD/actool.log"; exit 1 }   # сам он об этом кодом выхода не говорит
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
   -framework Cocoa -framework WebKit -framework CoreServices \
-  -o "$APP/Contents/MacOS/GrafZnaniy" main.swift Scanner.swift Semantic.swift
+  -o "$APP/Contents/MacOS/GrafZnaniy" *.swift
 cp "$ROOT/engine/graph.html" "$ROOT/engine/brain.js" "$ROOT/engine/brain-data.js" "$APP/Contents/Resources/"
 cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$BUILD/car/Assets.car" "$APP/Contents/Resources/Assets.car"

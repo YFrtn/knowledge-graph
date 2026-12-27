@@ -1,0 +1,16 @@
+id: one-physics-timer
+language: JavaScript
+severity: error
+message: Шаг физики заказывает только askTick() и только через setTimeout
+note: На requestAnimationFrame граф замирал в скрытом окне, а пауза без вычета времени шага давала меньше 60 шагов в секунду.
+rule:
+  any:
+    - pattern: $CALL($$$A)
+      has: {field: arguments, has: {kind: identifier, regex: ^simLoop$}}
+      not: {inside: {kind: function_declaration, has: {field: name, regex: ^askTick$}, stopBy: end}}
+    - pattern: requestAnimationFrame(simLoop)
+    - pattern: sim.tick()
+      not:
+        any:
+          - inside: {kind: function_declaration, has: {field: name, regex: ^simLoop$}, stopBy: end}
+          - inside: {kind: method_definition, has: {field: name, regex: ^bench$}, stopBy: end}

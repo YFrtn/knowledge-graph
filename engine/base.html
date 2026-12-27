@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Граф заметок</title>
+<style>
+:root{
+  --bg:#ffffff; --panel:#f6f6f6; --border:#e0e0e0; --text:#222; --muted:#5c5c5c;
+  --graph-node:#5c5c5c; --graph-node-focused:#7c3aed; --graph-node-tag:#16a34a;
+  --graph-node-unresolved:#ababab; --graph-node-attachment:#ca8a04;
+  --graph-line:#c4c4c4; --graph-text:#222; --graph-highlight:#7c3aed; --graph-circle:#7c3aed;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#1e1e1e; --panel:#262626; --border:#363636; --text:#dadada; --muted:#999;
+    --graph-node:#999; --graph-node-focused:#a78bfa; --graph-node-tag:#4ade80;
+    --graph-node-unresolved:#666; --graph-node-attachment:#facc15;
+    --graph-line:#4a4a4a; --graph-text:#dadada; --graph-highlight:#a78bfa; --graph-circle:#a78bfa;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#1e1e1e; --panel:#262626; --border:#363636; --text:#dadada; --muted:#999;
+  --graph-node:#999; --graph-node-focused:#a78bfa; --graph-node-tag:#4ade80;
+  --graph-node-unresolved:#666; --graph-node-attachment:#facc15;
+  --graph-line:#4a4a4a; --graph-text:#dadada; --graph-highlight:#a78bfa; --graph-circle:#a78bfa;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.4 ui-sans-serif,-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;display:block;cursor:grab;touch-action:none}
+#stage.dragging{cursor:grabbing}
+#panel{position:fixed;top:12px;right:12px;width:260px;max-width:calc(100vw - 32px);max-height:calc(100vh - 24px);overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:8px 10px;z-index:2}
+#panel.closed .body{display:none}
+#panel .head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#panel h1{font-size:13px;margin:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--border);border-radius:5px;padding:3px 8px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+details{border-top:1px solid var(--border);padding:6px 0}
+summary{cursor:pointer;font-weight:600;padding:2px 0}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0}
+.row label{color:var(--muted)}
+.row input[type=range]{width:120px}
+input[type=text],select{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:5px;padding:4px 6px}
+.group{display:flex;gap:4px;margin:4px 0}
+.group input[type=color]{width:28px;height:26px;padding:0;border:1px solid var(--border);border-radius:5px;background:none}
+#info{position:fixed;left:12px;bottom:12px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--muted);z-index:2}
+#info b{color:var(--text)}
+#drop{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:18px;background:color-mix(in srgb,var(--bg) 85%,transparent);z-index:3}
+body.empty #drop,body.dragover #drop{display:flex}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="panel">
+  <div class="head"><h1 id="title">Граф</h1><span><button id="btnReset" title="Сбросить настройки">↺</button> <button id="btnToggle" title="Настройки">⚙</button></span></div>
+  <div class="body">
+    <details open><summary>Режим</summary>
+      <div class="row"><label>Вид</label><select id="mode" style="width:150px"><option value="global">Глобальный</option><option value="local">Локальный</option></select></div>
+      <div id="localBox" hidden>
+        <div class="row"><label>Центр</label></div>
+        <select id="localFile"></select>
+        <div class="row"><label>Глубина</label><input id="localJumps" type="range" min="1" max="5" step="1"><span id="localJumpsV"></span></div>
+        <div class="row"><label>Исходящие</label><input id="localForelinks" type="checkbox"></div>
+        <div class="row"><label>Входящие</label><input id="localBacklinks" type="checkbox"></div>
+        <div class="row"><label>Связи соседей</label><input id="localInterlinks" type="checkbox"></div>
+      </div>
+    </details>
+    <details open><summary>Фильтры</summary>
+      <input id="search" type="text" placeholder="Поиск по пути, path:, tag:#…">
+      <div class="row"><label>Теги</label><input id="showTags" type="checkbox"></div>
+      <div class="row"><label>Вложения</label><input id="showAttachments" type="checkbox"></div>
+      <div class="row"><label>Только существующие</label><input id="hideUnresolved" type="checkbox"></div>
+      <div class="row"><label>Сироты</label><input id="showOrphans" type="checkbox"></div>
+    </details>
+    <details><summary>Группы</summary>
+      <div id="groups"></div>
+      <button id="addGroup">+ Новая группа</button>
+    </details>
+    <details><summary>Отображение</summary>
+      <div class="row"><label>Стрелки</label><input id="showArrow" type="checkbox"></div>
+      <div class="row"><label>Порог текста</label><input id="textFadeMultiplier" type="range" min="-3" max="3" step="0.1"></div>
+      <div class="row"><label>Размер узлов</label><input id="nodeSizeMultiplier" type="range" min="0.1" max="5" step="0.01"></div>
+      <div class="row"><label>Толщина связей</label><input id="lineSizeMultiplier" type="range" min="0.1" max="5" step="0.01"></div>
+      <button id="btnTimelapse">▶ Анимация роста</button>
+    </details>
+    <details><summary>Силы</summary>
+      <div class="row"><label>Центр</label><input id="centerStrength" type="range" min="0" max="1" step="0.001"></div>
+      <div class="row"><label>Отталкивание</label><input id="repelStrength" type="range" min="0" max="20" step="0.01"></div>
+      <div class="row"><label>Связи</label><input id="linkStrength" type="range" min="0" max="1" step="0.001"></div>
+      <div class="row"><label>Длина связей</label><input id="linkDistance" type="range" min="30" max="500" step="1"></div>
+    </details>
+  </div>
+</div>
+<div id="info"></div>
+<div id="drop">Перетащите сюда graph.json</div>
+<script>
+"use strict";
+/* Данные: build_graph.py подставляет сюда JSON вместо null. Формат:
+   {title, files:[{path,ctime,mtime}], resolvedLinks:{src:{tgt:n}}, unresolvedLinks:{src:{text:n}}, tags:{src:["#t"]}} */
+let RAW = /*GRAPH_DATA*/null;
+
+/* ---------- Настройки (spec §3, §4, §8, §10) ---------- */
+const sliderToForce = s => (Math.pow(0.01, 1 - s) - 0.01) / (1 - 0.01);          // F2
+const forceToSlider = v => 1 - Math.log(v * (1 - 0.01) + 0.01) / Math.log(0.01);  // R2
+const DEFAULTS = {
+  mode:"global", localFile:null, localJumps:1, localForelinks:true, localBacklinks:true, localInterlinks:false,
+  search:"", showTags:false, showAttachments:false, hideUnresolved:false, showOrphans:true, colorGroups:[],
+  showArrow:false, textFadeMultiplier:0, nodeSizeMultiplier:1, lineSizeMultiplier:1,
+  centerStrength:forceToSlider(0.1), repelStrength:10, linkStrength:forceToSlider(1), linkDistance:250
+};
+const LS_KEY = "obsidian-graph-options";
+let opt = Object.assign({}, DEFAULTS);
+try { Object.assign(opt, JSON.parse(localStorage.getItem(LS_KEY) || "{}")); } catch(e) {}
+let saveTimer = null;
+function saveOptions(){ clearTimeout(saveTimer); saveTimer = setTimeout(() => { try{ localStorage.setItem(LS_KEY, JSON.stringify(opt)); }catch(e){} }, 100); }
+
+const isMd = p => /\.md$/i.test(p);
+const displayName = id => id.startsWith("#") ? id : id.split("/").pop().replace(/\.md$/i, "");
+
+/* ---------- Поиск и группы ---------- */
+function makeQuery(q){
+  q = (q || "").trim().toLowerCase(); if (!q) return null;
+  const terms = q.split(/\s+/);
+  return {
+    matchFile: (path, tags) => terms.every(t => {
+      if (t.startsWith("tag:")) { const tg = t.slice(4).replace(/^#?/, "#"); return (tags||[]).some(x => x.toLowerCase().startsWith(tg)); }
+      if (t.startsWith("path:")) return path.toLowerCase().includes(t.slice(5));
+      if (t.startsWith("-")) return !path.toLowerCase().includes(t.slice(1));
+      return path.toLowerCase().includes(t);
+    }),
+    matchTag: tag => terms.every(t => t.startsWith("tag:") ? tag.toLowerCase().startsWith(t.slice(4).replace(/^#?/, "#")) : !t.startsWith("path:") && tag.toLowerCase().includes(t.replace(/^-/, ""))),
+  };
+}
+const hexToInt = h => parseInt(h.replace("#", ""), 16);
+
+/* ---------- Сбор узлов и связей (spec §3) ---------- */
+function buildGlobal(raw, o, progression){
+  const resolved = raw.resolvedLinks || {}, unresolved = raw.unresolvedLinks || {}, tagsOf = raw.tags || {};
+  const search = makeQuery(o.search);
+  const groups = (o.colorGroups || []).map(g => ({q: makeQuery(g.query), color: g.color})).filter(g => g.q);
+  const fileColor = (p) => { for (const g of groups) if (g.q.matchFile(p, tagsOf[p])) return g.color; return null; };
+  const tagColor = (t) => { for (const g of groups) if (g.q.matchTag(t)) return g.color; return null; };
+  const passFile = p => !search || p === o.localFile || search.matchFile(p, tagsOf[p]);
+  const passTag = t => !search || search.matchTag(t);
+
+  const tagCase = {};
+  if (o.showTags) for (const p in tagsOf) for (const t of tagsOf[p]) { const k = t.toLowerCase(); if (!(k in tagCase)) tagCase[k] = t; }
+
+  let files = (raw.files || []).map(f => f.path);
+  if (progression) {
+    const born = {}; for (const f of raw.files) born[f.path] = Math.min(f.ctime || Infinity, f.mtime || Infinity);
+    files.sort((a, b) => born[a] - born[b]);
+  }
+  const nodes = {}; let count = 0, stopAt = "";
+  const newNode = (type, color) => { const n = {type, links:{}}; if (color) n.color = color; return n; };
+  for (const p of files) {
+    const att = !isMd(p);
+    if (att && !o.showAttachments) continue;
+    if (!passFile(p)) continue;
+    const node = nodes[p] = newNode(att ? "attachment" : "", fileColor(p));
+    if (o.showOrphans) { if (count === progression) stopAt = p; count++; }
+    const add = (target, makeType) => {
+      if (!progression || count < progression) { node.links[target] = true; if (makeType && !nodes[target]) nodes[target] = newNode(makeType, makeType === "tag" ? tagColor(target) : null); }
+      else if (count === progression) stopAt = p;
+      count++;
+    };
+    for (const t in (resolved[p] || {})) {
+      const tAtt = !isMd(t);
+      if (tAtt && !o.showAttachments) continue;
+      if (!passFile(t)) continue;
+      add(t, null);
+    }
+    if (!o.hideUnresolved) for (const t in (unresolved[p] || {})) add(t, "unresolved");
+    if (o.showTags) for (const t of (tagsOf[p] || [])) { if (!passTag(t)) continue; add(tagCase[t.toLowerCase()] || t, "tag"); }
+  }
+  if (progression && stopAt) { const i = files.indexOf(stopAt); for (let k = i + 1; k < files.length; k++) delete nodes[files[k]]; }
+  return {nodes, numLinks: count};
+}
+
+function removeOrphans(data){
+  const nodes = data.nodes, hasIncoming = {};
+  for (const id in nodes) for (const t in nodes[id].links) if (t !== id) hasIncoming[t] = true;
+  for (const id in nodes) {
+    let hasOut = false;
+    for (const t in nodes[id].links) if (t !== id && nodes[t]) { hasOut = true; break; }
+    if (!hasOut && !hasIncoming[id]) delete nodes[id];
+  }
+}
+
+/* Локальный граф (spec §4) */
+function buildLocal(global, o){
+  const src = global.nodes, center = o.localFile, out = {}, weights = {};
+  weights[center] = 30;
+  if (!src[center]) { out[center] = {type:"", links:{}}; return {nodes: out, weights}; }
+  out[center] = {type: src[center].type, links:{}};
+  const N = o.localJumps, step = 30 / N;
+  const copy = n => { const c = {type: n ? n.type : "", links:{}}; if (n && n.color) c.color = n.color; return c; };
+  for (let p = 0; p < N; p++) {
+    const added = {};
+    for (const a in src) {
+      if (src[a].type === "tag") continue;
+      for (const b in src[a].links) {
+        if (o.localForelinks && out[a] && !out[b] && out[a].type !== "tag") { added[b] = added[b] || copy(src[b]); out[a].links[b] = true; }
+        else if (o.localBacklinks && out[b] && !out[a] && out[b].type !== "tag") { added[a] = added[a] || copy(src[a]); added[a].links[b] = true; }
+      }
+    }
+    for (const id in added) { out[id] = added[id]; weights[id] = 30 - step * (p + 1); }
+  }
+  if (o.localInterlinks) for (const id in out) if (src[id]) out[id] = Object.assign({}, src[id], {links: Object.assign({}, src[id].links)});
+  return {nodes: out, weights};
+}
+
+/* ---------- Симуляция (spec §8) ---------- */
+const sim = {
+  nodes: [], links: [], alpha: 1, alphaTarget: 0, alphaMin: 0.001, alphaDecay: 1 - Math.pow(0.001, 1/300),
+  center: 0.1, linkK: 1, linkDist: 250, repel: -1000, collideR: 60, collideK: 0.5, deg: null,
+  setLinks(){ const d = new Map(); for (const l of this.links) { d.set(l.source, (d.get(l.source)||0)+1); d.set(l.target, (d.get(l.target)||0)+1); }
+    for (const l of this.links) { const ds = d.get(l.source), dt = d.get(l.target); l.bias = ds / (ds + dt); l.base = 1 / Math.min(ds, dt); } },
+  jiggle(){ return (Math.random() - 0.5) * 1e-6; },
+  tick(){
+    const a = this.alpha, ns = this.nodes;
+    // forceX / forceY к (0,0)
+    for (const n of ns) { n.vx += (0 - n.x) * this.center * a; n.vy += (0 - n.y) * this.center * a; }
+    // forceLink
+    for (const l of this.links) {
+      const s = l.source, t = l.target;
+      let dx = t.x + t.vx - s.x - s.vx || this.jiggle(), dy = t.y + t.vy - s.y - s.vy || this.jiggle();
+      let len = Math.sqrt(dx*dx + dy*dy); len = (len - this.linkDist) / len * a * this.linkK * l.base;
+      dx *= len; dy *= len;
+      t.vx -= dx * l.bias; t.vy -= dy * l.bias; s.vx += dx * (1 - l.bias); s.vy += dy * (1 - l.bias);
+    }
+    // forceManyBody: Барнс — Хат, theta 0.9, distanceMin 30
+    if (ns.length > 1) manyBody(ns, this.repel * a, 0.81, 900);
+    // forceCollide: сетка
+    collide(ns, this.collideR, this.collideK);
+    // интегрирование, velocityDecay 0.4
+    for (const n of ns) {
+      if (n.fx == null) n.x += (n.vx *= 0.6); else { n.x = n.fx; n.vx = 0; }
+      if (n.fy == null) n.y += (n.vy *= 0.6); else { n.y = n.fy; n.vy = 0; }
+    }
+    this.alpha += (this.alphaTarget - this.alpha) * this.alphaDecay;
+  },
+  kick(alpha){ this.alpha = Math.max(this.alpha, alpha); }
+};
+
+function manyBody(ns, strength, theta2, distMin2){
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of ns) { if (n.x < x0) x0 = n.x; if (n.x > x1) x1 = n.x; if (n.y < y0) y0 = n.y; if (n.y > y1) y1 = n.y; }
+  const size = Math.max(x1 - x0, y1 - y0, 1) + 1;
+  const root = {x0, y0, size, kids: null, body: null, m: 0, cx: 0, cy: 0};
+  const insert = (q, n, depth) => {
+    if (!q.kids && !q.body) { q.body = n; return; }
+    if (!q.kids) {
+      if (depth > 40) { (q.extra = q.extra || []).push(n); return; }
+      q.kids = [null, null, null, null]; const b = q.body; q.body = null; place(q, b, depth);
+    }
+    place(q, n, depth);
+  };
+  const place = (q, n, depth) => {
+    const h = q.size / 2, i = (n.x >= q.x0 + h ? 1 : 0) | (n.y >= q.y0 + h ? 2 : 0);
+    if (!q.kids[i]) q.kids[i] = {x0: q.x0 + (i & 1 ? h : 0), y0: q.y0 + (i & 2 ? h : 0), size: h, kids: null, body: null, m: 0, cx: 0, cy: 0};
+    insert(q.kids[i], n, depth + 1);
+  };
+  for (const n of ns) insert(root, n, 0);
+  const mass = q => {
+    if (!q) return 0;
+    if (q.kids) { let m = 0, cx = 0, cy = 0; for (const k of q.kids) if (k) { mass(k); m += k.m; cx += k.cx * k.m; cy += k.cy * k.m; } q.m = m; q.cx = cx / m; q.cy = cy / m; }
+    else { const list = [q.body].concat(q.extra || []); q.m = list.length; q.cx = q.body.x; q.cy = q.body.y; }
+    return q.m;
+  };
+  mass(root);
+  for (const n of ns) {
+    const stack = [root];
+    while (stack.length) {
+      const q = stack.pop(); if (!q.m) continue;
+      let dx = q.cx - n.x, dy = q.cy - n.y, l = dx*dx + dy*dy;
+      const w = q.size;
+      if (!q.kids || (w * w / theta2 < l)) {
+        if (!q.kids) {
+          const list = [q.body].concat(q.extra || []);
+          for (const b of list) { if (b === n) continue;
+            let ex = b.x - n.x, ey = b.y - n.y, el = ex*ex + ey*ey;
+            if (ex === 0) { ex = sim.jiggle(); el += ex*ex; } if (ey === 0) { ey = sim.jiggle(); el += ey*ey; }
+            if (el < distMin2) el = Math.sqrt(distMin2 * el);
+            n.vx += ex * strength / el; n.vy += ey * strength / el; }
+        } else {
+          if (l < distMin2) l = Math.sqrt(distMin2 * l);
+          n.vx += dx * strength * q.m / l; n.vy += dy * strength * q.m / l;
+        }
+      } else for (const k of q.kids) if (k) stack.push(k);
+    }
+  }
+}
+
+function collide(ns, r, k){
+  const cell = r * 2, grid = new Map();
+  for (const n of ns) { const key = Math.floor((n.x + n.vx) / cell) + "," + Math.floor((n.y + n.vy) / cell); let a = grid.get(key); if (!a) grid.set(key, a = []); a.push(n); }
+  const rr = (r * 2) * (r * 2);
+  for (const n of ns) {
+    const nx = n.x + n.vx, ny = n.y + n.vy, gx = Math.floor(nx / cell), gy = Math.floor(ny / cell);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const a = grid.get((gx + i) + "," + (gy + j)); if (!a) continue;
+      for (const m of a) {
+        if (m.index <= n.index) continue;
+        let dx = nx - m.x - m.vx, dy = ny - m.y - m.vy, l = dx*dx + dy*dy;
+        if (l < rr) {
+          if (dx === 0) { dx = sim.jiggle(); l += dx*dx; } if (dy === 0) { dy = sim.jiggle(); l += dy*dy; }
+          l = Math.sqrt(l); const f = (2 * r - l) / l * k;
+          dx *= f; dy *= f; n.vx += dx * 0.5; n.vy += dy * 0.5; m.vx -= dx * 0.5; m.vy -= dy * 0.5;
+        }
+      }
+    }
+  }
+}
+
+/* ---------- Рендерер (spec §5–§7, §9) ---------- */
+const canvas = document.getElementById("stage"), ctx = canvas.getContext("2d");
+const R = {
+  nodes: [], lookup: {}, links: [], scale: 1, targetScale: 1, panX: 0, panY: 0, zoomX: null, zoomY: null,
+  hover: null, drag: null, colors: {}, idle: 0, w: 0, h: 0, dpr: 1, focus: null,
+};
+const smooth = (v, t, k = 0.9) => v * k + t * (1 - k);
+function readColors(){
+  const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
+  R.colors = {fill: g("--graph-node"), fillFocused: g("--graph-node-focused"), fillTag: g("--graph-node-tag"),
+    fillUnresolved: g("--graph-node-unresolved"), fillAttachment: g("--graph-node-attachment"), line: g("--graph-line"),
+    text: g("--graph-text"), highlight: g("--graph-highlight"), circle: g("--graph-circle"), bg: g("--bg")};
+}
+const nodeSize = n => opt.nodeSizeMultiplier * Math.max(8, Math.min(3 * Math.sqrt(n.weight + 1), 30));
+const highlightNode = () => R.drag || R.hover;
+function fillColor(n){
+  if (highlightNode() === n) return R.colors.highlight;
+  if (n.type === "focused") return R.colors.fillFocused;
+  if (n.color) return n.color;
+  if (n.type === "tag") return R.colors.fillTag;
+  if (n.type === "unresolved") return R.colors.fillUnresolved;
+  if (n.type === "attachment") return R.colors.fillAttachment;
+  return R.colors.fill;
+}
+
+function setData(data){
+  const incoming = data.nodes, keep = {}; let maxR2 = 0, changed = false;
+  for (const n of R.nodes) { if (incoming[n.id]) { keep[n.id] = true; maxR2 = Math.max(maxR2, n.x*n.x + n.y*n.y); } }
+  const R0 = Math.sqrt(maxR2);
+  const before = R.nodes.length;
+  R.nodes = R.nodes.filter(n => keep[n.id]); if (R.nodes.length !== before) changed = true;
+  const lookup = {}; for (const n of R.nodes) lookup[n.id] = n;
+  const fresh = [];
+  for (const id in incoming) {
+    const d = incoming[id];
+    let n = lookup[id];
+    if (!n) { n = {id, type: d.type, color: d.color || null, x: null, y: null, vx: 0, vy: 0, fx: null, fy: null, fade: 0, weight: 0, forward: {}, reverse: {}}; lookup[id] = n; R.nodes.push(n); fresh.push(n); changed = true; }
+    else { n.type = d.type; n.color = d.color || null; }
+  }
+  const oldAlpha = new Map(); for (const l of R.links) oldAlpha.set(l.source.id + "\u0000" + l.target.id, l.alpha);
+  for (const n of R.nodes) { n.forward = {}; n.reverse = {}; }
+  const links = [];
+  for (const id in incoming) for (const t in incoming[id].links) {
+    const s = lookup[id], g = lookup[t]; if (!s || !g || s === g) continue;
+    if (s.forward[t]) continue;
+    const l = {source: s, target: g, alpha: oldAlpha.get(id + "\u0000" + t) ?? 0.2}; links.push(l); s.forward[t] = l; g.reverse[id] = l;
+  }
+  if (links.length !== R.links.length) changed = true;
+  R.links = links; R.lookup = lookup;
+  // начальные позиции новых узлов
+  const k = fresh.length;
+  if (k) {
+    const area = 60 * k * 60, ring = Math.sqrt(area / Math.PI + R0 * R0) - R0, spread = Math.sqrt(area);
+    for (const n of fresh) {
+      let sx = 0, sy = 0, c = 0;
+      for (const id of Object.keys(n.forward).concat(Object.keys(n.reverse))) { const m = lookup[id]; if (m && m.x !== null) { sx += m.x; sy += m.y; c++; } }
+      if (c) { n.x = sx / c + (Math.random() - 0.5) * spread; n.y = sy / c + (Math.random() - 0.5) * spread; }
+      else { const a = Math.random() * 2 * Math.PI, r = R0 + Math.sqrt(Math.random()) * ring; n.x = r * Math.cos(a); n.y = r * Math.sin(a); }
+    }
+  }
+  const W = data.weights;
+  for (const n of R.nodes) { const w = W ? (W[n.id] || 0) : Object.keys(n.forward).length + Object.keys(n.reverse).length; if (w !== n.weight) { n.weight = w; changed = true; } }
+  R.nodes.forEach((n, i) => n.index = i);
+  sim.nodes = R.nodes; sim.links = R.links; sim.setLinks();
+  if (changed) sim.kick(0.3);
+  changedFrame();
+}
+
+function applyForces(){
+  sim.center = sliderToForce(opt.centerStrength);
+  sim.linkK = sliderToForce(opt.linkStrength);
+  sim.linkDist = opt.linkDistance;
+  let rep = Math.pow(opt.repelStrength, 3); if (Math.abs(rep) < 1) rep = 1;
+  sim.repel = -rep;
+  sim.kick(0.3); changedFrame();
+}
+
+function resize(){
+  const oldW = R.w, oldH = R.h;
+  R.dpr = window.devicePixelRatio || 1; R.w = window.innerWidth; R.h = window.innerHeight;
+  canvas.width = R.w * R.dpr; canvas.height = R.h * R.dpr; canvas.style.width = R.w + "px"; canvas.style.height = R.h + "px";
+  // держим центр мира в центре окна при любом изменении размера
+  R.panX += (R.w - oldW) / 2; R.panY += (R.h - oldH) / 2;
+  changedFrame();
+}
+const toWorld = (sx, sy) => ({x: (sx - R.panX) / R.scale, y: (sy - R.panY) / R.scale});
+
+// Физика — на своём таймере 60 раз в секунду, независимо от отрисовки (как Web Worker в Obsidian, spec §8).
+let simTimer = null;
+function simLoop(){
+  simTimer = null;
+  if (sim.alpha <= sim.alphaMin || !sim.nodes.length) return;
+  sim.tick(); changedFrame();
+  simTimer = setTimeout(simLoop, 1000 / 60);
+}
+const _kick = sim.kick.bind(sim);
+sim.kick = a => { _kick(a); if (!simTimer) simTimer = setTimeout(simLoop, 1000 / 60); };
+
+let raf = null;
+function changedFrame(){ R.idle = 0; if (!raf) raf = requestAnimationFrame(frame); }
+function frame(){
+  raf = null;
+  if (sim.alpha <= sim.alphaMin) R.idle++;
+  // плавный зум (spec §9)
+  const t = R.targetScale = Math.min(8, Math.max(1/128, R.targetScale));
+  if ((R.scale > t ? R.scale / t : t / R.scale) - 1 >= 0.01) {
+    const cx = R.zoomX ?? R.w / 2, cy = R.zoomY ?? R.h / 2;
+    const wx = (cx - R.panX) / R.scale, wy = (cy - R.panY) / R.scale;
+    R.scale = smooth(R.scale, t, 0.85); R.panX = cx - wx * R.scale; R.panY = cy - wy * R.scale; R.idle = 0;
+  }
+  draw();
+  if (R.idle < 60) raf = requestAnimationFrame(frame);
+}
+
+function draw(){
+  const s = R.scale, nodeScale = Math.sqrt(1 / s), hl = highlightNode();
+  const textAlpha = Math.min(1, Math.max(0, Math.log2(s) + 1 - opt.textFadeMultiplier));
+  const vp = {l: -R.panX / s, t: -R.panY / s, r: (R.w - R.panX) / s, b: (R.h - R.panY) / s};
+  const inView = (x, y, pad) => x + pad >= vp.l && x - pad <= vp.r && y + pad >= vp.t && y - pad <= vp.b;
+  ctx.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
+  ctx.fillStyle = R.colors.bg; ctx.fillRect(0, 0, R.w, R.h);
+  ctx.setTransform(R.dpr * s, 0, 0, R.dpr * s, R.dpr * R.panX, R.dpr * R.panY);
+  let animating = false;
+  // связи
+  const lw = opt.lineSizeMultiplier / s;
+  const arrowA = Math.min(1, Math.max(0, 2 * (s - 0.3)));
+  for (const l of R.links) {
+    const a = l.source, b = l.target, touches = a === hl || b === hl;
+    const target = (hl && !touches) ? 0.2 : 1;
+    const before = l.alpha; l.alpha = smooth(l.alpha, target); if (Math.abs(before - l.alpha) > 0.002) animating = true;
+    const drawLine = !(a.reverse[b.id] && a.id.localeCompare(b.id) < 0); // взаимная связь — одна линия
+    if (!drawLine && !opt.showArrow) continue;
+    if (!inView((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(a.x - b.x) / 2 + Math.abs(a.y - b.y) / 2 + 10)) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy); if (d < 1e-6) continue;
+    const ra = nodeSize(a) * nodeScale, rb = nodeSize(b) * nodeScale;
+    if (d <= ra + rb) continue;
+    ctx.globalAlpha = l.alpha;
+    ctx.strokeStyle = touches ? R.colors.highlight : R.colors.line; ctx.lineWidth = lw;
+    if (drawLine) { ctx.beginPath(); ctx.moveTo(a.x + dx * ra / d, a.y + dy * ra / d); ctx.lineTo(b.x - dx * rb / d, b.y - dy * rb / d); ctx.stroke(); }
+    if (opt.showArrow && arrowA > 0.001 && d > lw) {
+      const k = 2 * Math.sqrt(opt.lineSizeMultiplier) / s, ex = b.x - dx * (rb + 1) / d, ey = b.y - dy * (rb + 1) / d, ang = Math.atan2(dy, dx);
+      ctx.save(); ctx.translate(ex, ey); ctx.rotate(ang); ctx.scale(k, k);
+      ctx.globalAlpha = l.alpha * arrowA; ctx.fillStyle = R.colors.text;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-4, -2); ctx.lineTo(-3, 0); ctx.lineTo(-4, 2); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+  }
+  // узлы
+  for (const n of R.nodes) {
+    const isHl = n === hl, near = !hl || isHl || n.forward[hl.id] || n.reverse[hl.id];
+    const before = n.fade; n.fade = smooth(n.fade, near ? 1 : 0.2); if (Math.abs(before - n.fade) > 0.002) animating = true;
+    const r = nodeSize(n) * nodeScale;
+    if (!isHl && !inView(n.x, n.y, r + 1)) continue;
+    ctx.globalAlpha = n.fade; ctx.fillStyle = fillColor(n);
+    ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
+    if (isHl) { const sw = Math.max(1, 1 / s / nodeScale) * nodeScale; ctx.globalAlpha = 1; ctx.strokeStyle = R.colors.circle; ctx.lineWidth = sw; ctx.beginPath(); ctx.arc(n.x, n.y, r + sw / 2, 0, Math.PI * 2); ctx.stroke(); }
+  }
+  // подписи
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const n of R.nodes) {
+    const isHl = n === hl; let a = isHl ? 1 : textAlpha * n.fade; if (a <= 0.001) continue;
+    if (!isHl && !inView(n.x, n.y + 100, 300)) continue;
+    const size = nodeSize(n), fs = 14 + size / 4;
+    let k = nodeScale; if (isHl && s < 1) k = 1 / s;
+    ctx.globalAlpha = a; ctx.fillStyle = R.colors.text;
+    ctx.font = `${fs * k}px ui-sans-serif,-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,sans-serif`;
+    const y = n.y + (size + 5) * nodeScale + (isHl ? 15 / s : 0);
+    wrapText(displayName(n.id), n.x, y, 300 * k, fs * k * 1.2);
+  }
+  ctx.globalAlpha = 1;
+  if (animating) R.idle = 0;
+}
+function wrapText(txt, x, y, maxW, lh){
+  if (ctx.measureText(txt).width <= maxW) { ctx.fillText(txt, x, y); return; }
+  const words = txt.split(/\s+/); let line = "";
+  for (const w of words) { const t = line ? line + " " + w : w; if (ctx.measureText(t).width > maxW && line) { ctx.fillText(line, x, y); y += lh; line = w; } else line = t; }
+  if (line) ctx.fillText(line, x, y);
+}
+
+/* ---------- Мышь и клавиатура ---------- */
+function pick(sx, sy){
+  const p = toWorld(sx, sy), nodeScale = Math.sqrt(1 / R.scale);
+  for (let i = R.nodes.length - 1; i >= 0; i--) { const n = R.nodes[i], r = nodeSize(n) * nodeScale + 2 / R.scale; if ((n.x - p.x) ** 2 + (n.y - p.y) ** 2 <= r * r) return n; }
+  return null;
+}
+let down = null;
+const pos = e => { const r = canvas.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
+canvas.addEventListener("pointerdown", e => {
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  const P = pos(e);
+  const n = pick(P.x, P.y);
+  down = {x: P.x, y: P.y, node: n, panX: R.panX, panY: R.panY, click: true};
+  if (n) R.drag = n; canvas.classList.add("dragging"); changedFrame();
+});
+canvas.addEventListener("pointermove", e => {
+  const P = pos(e);
+  if (down) {
+    const dx = P.x - down.x, dy = P.y - down.y; if (dx*dx + dy*dy > 25) down.click = false;
+    if (R.drag) { const p = toWorld(P.x, P.y); R.drag.fx = p.x; R.drag.fy = p.y; sim.kick(0.3); sim.alphaTarget = 0.3; }
+    else { R.panX = down.panX + dx; R.panY = down.panY + dy; }
+    changedFrame(); return;
+  }
+  const n = pick(P.x, P.y);
+  if (n !== R.hover) { R.hover = n; canvas.style.cursor = n ? "pointer" : ""; showInfo(n); changedFrame(); }
+});
+const up = e => {
+  if (!down) return;
+  const n = down.node;
+  if (R.drag) { R.drag.fx = R.drag.fy = null; sim.alphaTarget = 0; R.drag = null; }
+  if (down.click && n) onNodeClick(n, e);
+  down = null; canvas.classList.remove("dragging"); changedFrame();
+};
+canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+canvas.addEventListener("pointerleave", () => { if (!down && R.hover) { R.hover = null; showInfo(null); changedFrame(); } });
+canvas.addEventListener("wheel", e => {
+  e.preventDefault(); let d = e.deltaY; if (e.deltaMode === 1) d *= 40; else if (e.deltaMode === 2) d *= 800;
+  R.targetScale *= Math.pow(1.5, -d / 120);
+  if (R.targetScale < R.scale) { R.zoomX = R.zoomY = null; } else { const P = pos(e); R.zoomX = P.x; R.zoomY = P.y; }
+  changedFrame();
+}, {passive: false});
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  const k = e.shiftKey ? 1.1 : 1.03, step = (e.shiftKey ? 3 : 1) * 40;
+  if (e.key === "+" || e.key === "=") { R.targetScale *= k; R.zoomX = R.zoomY = null; }
+  else if (e.key === "-") { R.targetScale /= k; R.zoomX = R.zoomY = null; }
+  else if (e.key === "ArrowUp") R.panY += step; else if (e.key === "ArrowDown") R.panY -= step;
+  else if (e.key === "ArrowLeft") R.panX += step; else if (e.key === "ArrowRight") R.panX -= step;
+  else return;
+  e.preventDefault(); changedFrame();
+});
+
+const info = document.getElementById("info");
+function showInfo(n){
+  if (!n) { info.innerHTML = `Узлов: <b>${R.nodes.length}</b> · связей: <b>${R.links.length}</b>`; return; }
+  const kinds = {"": "заметка", focused: "центр", tag: "тег", unresolved: "нет такой заметки", attachment: "вложение"};
+  info.innerHTML = `<b>${escapeHtml(displayName(n.id))}</b> — ${kinds[n.type] || n.type} · исходящих ${Object.keys(n.forward).length}, входящих ${Object.keys(n.reverse).length}<br>${escapeHtml(n.id)}`;
+}
+const escapeHtml = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function onNodeClick(n, e){
+  // Клик: в локальном режиме — сделать узел центром; иначе — событие для внешнего кода.
+  if (opt.mode === "local" && n.type !== "tag" && n.type !== "unresolved") { opt.localFile = n.id; syncUI(); render(); saveOptions(); }
+  window.dispatchEvent(new CustomEvent("graph:open", {detail: {id: n.id, type: n.type, newTab: e.metaKey || e.ctrlKey}}));
+}
+
+/* ---------- Сборка и перерисовка ---------- */
+let progression = 0;
+function render(){
+  if (!RAW) return;
+  const local = opt.mode === "local";
+  const g = buildGlobal(RAW, Object.assign({}, opt, {localFile: local ? opt.localFile : null}), local ? 0 : progression);
+  let data = g;
+  if (local && opt.localFile) data = buildLocal(g, opt);
+  if (!opt.showOrphans) removeOrphans(data);
+  const focus = local ? opt.localFile : R.focus;
+  if (focus && data.nodes[focus]) data.nodes[focus].type = "focused";
+  setData(data); showInfo(null);
+  return g.numLinks;
+}
+async function timelapse(){
+  if (opt.mode !== "global") return;
+  progression = 1; const total = render(); const speed = Math.min(100, Math.max(5, 0.5 * Math.sqrt(total))), t0 = performance.now();
+  while (progression > 0) {
+    await new Promise(r => setTimeout(r, 0));
+    const next = 1 + Math.floor(speed * (performance.now() - t0) / 1000);
+    if (next !== progression) { progression = next; if (next >= total) { progression = 0; render(); break; } render(); }
+    await new Promise(r => requestAnimationFrame(r));
+  }
+}
+
+/* ---------- Панель ---------- */
+const $ = id => document.getElementById(id);
+const BOOL = ["showTags","showAttachments","hideUnresolved","showOrphans","showArrow","localForelinks","localBacklinks","localInterlinks"];
+const NUM_RENDER = ["textFadeMultiplier","nodeSizeMultiplier","lineSizeMultiplier"];
+const NUM_FORCE = ["centerStrength","repelStrength","linkStrength","linkDistance"];
+function syncUI(){
+  for (const k of BOOL) $(k).checked = !!opt[k];
+  for (const k of NUM_RENDER.concat(NUM_FORCE)) $(k).value = opt[k];
+  $("localJumps").value = opt.localJumps; $("localJumpsV").textContent = opt.localJumps;
+  $("search").value = opt.search; $("mode").value = opt.mode; $("localBox").hidden = opt.mode !== "local";
+  const sel = $("localFile"); if (RAW && sel.options.length === 0) for (const f of RAW.files) if (isMd(f.path)) sel.add(new Option(displayName(f.path) + "  (" + f.path + ")", f.path));
+  if (opt.localFile) sel.value = opt.localFile;
+  renderGroups();
+}
+function renderGroups(){
+  const box = $("groups"); box.innerHTML = "";
+  opt.colorGroups.forEach((g, i) => {
+    const row = document.createElement("div"); row.className = "group";
+    const q = document.createElement("input"); q.type = "text"; q.value = g.query; q.placeholder = "запрос, tag:#…";
+    const c = document.createElement("input"); c.type = "color"; c.value = g.color;
+    const x = document.createElement("button"); x.textContent = "×";
+    let t = null; q.oninput = () => { g.query = q.value; clearTimeout(t); t = setTimeout(() => { render(); saveOptions(); }, 250); };
+    c.oninput = () => { g.color = c.value; render(); saveOptions(); };
+    x.onclick = () => { opt.colorGroups.splice(i, 1); renderGroups(); render(); saveOptions(); };
+    row.append(q, c, x); box.append(row);
+  });
+}
+for (const k of BOOL) $(k).addEventListener("change", e => { opt[k] = e.target.checked; if (k === "showArrow") changedFrame(); else render(); saveOptions(); });
+for (const k of NUM_RENDER) $(k).addEventListener("input", e => { opt[k] = +e.target.value; changedFrame(); saveOptions(); });
+for (const k of NUM_FORCE) $(k).addEventListener("input", e => { opt[k] = +e.target.value; applyForces(); saveOptions(); });
+$("localJumps").addEventListener("input", e => { opt.localJumps = +e.target.value; $("localJumpsV").textContent = opt.localJumps; render(); saveOptions(); });
+$("localFile").addEventListener("change", e => { opt.localFile = e.target.value; render(); saveOptions(); });
+$("mode").addEventListener("change", e => { opt.mode = e.target.value; if (opt.mode === "local" && !opt.localFile) opt.localFile = $("localFile").value; syncUI(); render(); saveOptions(); });
+let searchTimer = null;
+$("search").addEventListener("input", e => { opt.search = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(() => { render(); saveOptions(); }, 250); });
+$("addGroup").onclick = () => { opt.colorGroups.push({query: "", color: "#e11d48"}); renderGroups(); };
+$("btnToggle").onclick = () => $("panel").classList.toggle("closed");
+$("btnReset").onclick = () => { const keep = {mode: opt.mode, localFile: opt.localFile}; opt = Object.assign({}, DEFAULTS, keep); syncUI(); applyForces(); render(); saveOptions(); };
+$("btnTimelapse").onclick = timelapse;
+
+/* ---------- Загрузка файла перетаскиванием ---------- */
+window.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("dragover"); });
+window.addEventListener("dragleave", () => document.body.classList.remove("dragover"));
+window.addEventListener("drop", async e => {
+  e.preventDefault(); document.body.classList.remove("dragover");
+  const f = e.dataTransfer.files[0]; if (!f) return;
+  try { load(JSON.parse(await f.text())); } catch (err) { alert("Не удалось прочитать JSON: " + err.message); }
+});
+function load(raw){
+  RAW = raw; R.nodes = []; R.links = []; $("localFile").innerHTML = "";
+  document.body.classList.toggle("empty", !RAW);
+  if (RAW) { $("title").textContent = RAW.title || "Граф"; document.title = RAW.title || "Граф заметок"; }
+  syncUI(); applyForces(); render();
+}
+
+/* ---------- Публичный API для встраивания ---------- */
+window.ObsidianGraph = { load, render, setFocus(id){ R.focus = id; render(); }, options: () => opt, setOptions(o){ Object.assign(opt, o); syncUI(); applyForces(); render(); saveOptions(); } };
+
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); changedFrame(); });
+window.addEventListener("resize", resize);
+readColors(); resize(); load(RAW);
+</script>
+</body>
+</html>

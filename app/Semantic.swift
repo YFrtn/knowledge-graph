@@ -17,8 +17,8 @@ enum Semantic {
         let d = UserDefaults(suiteName: digupID)
         return (d?.stringArray(forKey: "roots") ?? []) + (d?.stringArray(forKey: "codeRoots") ?? [])
     }
-    static func covers(_ folder: String) -> Bool {
-        roots().contains { folder == $0 || folder.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
+    static func covers(_ folder: String, _ roots: [String]) -> Bool {
+        roots.contains { folder == $0 || folder.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
     }
 
     /// Убирает из отрывка служебные строки заметки: поля frontmatter, «---», скобки ссылок
@@ -37,7 +37,23 @@ enum Semantic {
         return t.trimmingCharacters(in: CharacterSet(charactersIn: " …."))
     }
 
-    // Индексацию «Граф» не запускает: ею управляет только сам DigUp, иначе его пауза и исключения папок не действуют.
+    /// Единственное, о чём «Граф» просит DigUp. Индексацию он не запускает: ею управляет только сам DigUp,
+    /// иначе его пауза и исключения папок не действуют. Поэтому другой команды здесь нет, а Process() вне runDigUp запрещён линтером.
+    struct DigUpSearch {
+        let query: String
+        var arguments: [String] { ["search", query, "-n", "80", "--zgate", "0.5", "--json"] }
+    }
+    private static func runDigUp(_ helper: String, _ search: DigUpSearch) -> Data? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: helper)
+        p.arguments = search.arguments
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        lock.lock(); running.append(p); lock.unlock()
+        do { try p.run() } catch { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return p.terminationReason == .exit ? data : nil
+    }
 
     struct Hit { let path: String; let score: Double; let excerpt: String }
 
@@ -45,9 +61,10 @@ enum Semantic {
     private static let lock = NSLock()
 
     /// Ответ: nil — DigUp недоступен (ищем по названиям), иначе найденное и пояснение
-    static func search(_ query: String, in folder: String, done: @escaping ([[String: Any]]?, String) -> Void) {
+    static func search(_ query: String, in folder: String, helper: String? = Semantic.helper, roots: [String] = Semantic.roots(),
+                       done: @escaping ([[String: Any]]?, String) -> Void) {
         guard let helper else { done(nil, "DigUp не найден — ищу по названиям заметок"); return }
-        guard covers(folder) else { done(nil, "Эта папка не подключена к DigUp — ищу по названиям. Добавьте её в DigUp → Настройки → Папки."); return }
+        guard covers(folder, roots) else { done(nil, "Эта папка не подключена к DigUp — ищу по названиям. Добавьте её в DigUp → Настройки → Папки."); return }
         // прошлые запросы больше не нужны
         lock.lock(); running.forEach { if $0.isRunning { $0.terminate() } }; running = []; lock.unlock()
 
@@ -58,15 +75,7 @@ enum Semantic {
             group.enter()
             DispatchQueue.global(qos: .userInitiated).async {
                 defer { group.leave() }
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: helper)
-                p.arguments = ["search", q, "-n", "80", "--zgate", "0.5", "--json"]
-                let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
-                lock.lock(); running.append(p); lock.unlock()
-                do { try p.run() } catch { return }
-                let data = out.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-                guard p.terminationReason == .exit,
+                guard let data = runDigUp(helper, DigUpSearch(query: q)),
                       let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
                 let prefix = folder.hasSuffix("/") ? folder : folder + "/"
                 var local: [Hit] = []

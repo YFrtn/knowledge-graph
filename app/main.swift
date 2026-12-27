@@ -19,18 +19,28 @@ enum OpenTarget: String, CaseIterable {
 enum Opener {
     static let tolariaID = "club.refactoring.tolaria"
 
-    /// Папки хранилищ Tolaria из её настроек
-    static func tolariaVaults() -> [String] {
+    struct Vault: Equatable {
+        let path: String, alias: String?, label: String?
+        /// без косой черты в конце
+        var root: String { var p = path; while p.hasSuffix("/") { p.removeLast() }; return p }
+    }
+
+    /// Хранилища Tolaria из её настроек
+    static func tolariaVaults() -> [Vault] {
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/com.tolaria.app/vaults.json")
-        guard let d = try? Data(contentsOf: url),
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let vs = j["vaults"] as? [[String: Any]] else { return [] }
-        return vs.compactMap { $0["path"] as? String }
+        return (try? Data(contentsOf: url)).map(vaults(fromJSON:)) ?? []
+    }
+    static func vaults(fromJSON d: Data) -> [Vault] {
+        guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let vs = j["vaults"] as? [[String: Any]] else { return [] }
+        return vs.compactMap { v in
+            guard let p = v["path"] as? String, !p.isEmpty else { return nil }
+            return Vault(path: p, alias: v["alias"] as? String, label: v["label"] as? String)
+        }
     }
 
     static func isTolariaVault(_ folder: String) -> Bool {
-        if tolariaVaults().contains(where: { folder == $0 || folder.hasPrefix($0 + "/") }) { return true }
+        if tolariaVaults().contains(where: { folder == $0.root || folder.hasPrefix($0.root + "/") }) { return true }
         let agents = folder + "/AGENTS.md"
         if let s = try? String(contentsOfFile: agents, encoding: .utf8), s.contains("Tolaria") { return true }
         return false
@@ -53,36 +63,30 @@ enum Opener {
 
     /// Ссылка tolaria://<хранилище>/<путь внутри него>. Имя хранилища строится так же, как в самой Tolaria (src/utils/deepLinks.ts):
     /// латиница и цифры из названия, а если у нескольких хранилищ вышло одно имя (кириллица даёт «workspace»), добавляется хеш пути.
-    static func tolariaLink(_ path: String) -> URL? {
-        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/com.tolaria.app/vaults.json")
-        guard let d = try? Data(contentsOf: file), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let list = j["vaults"] as? [[String: Any]] else { return nil }
-        func norm(_ p: String) -> String { var p = p; while p.hasSuffix("/") { p.removeLast() }; return p.lowercased() }
-        func slug(_ v: [String: Any]) -> String {
-            let vp = v["path"] as? String ?? ""
-            var name = ((v["alias"] as? String) ?? (v["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if name.isEmpty { name = vp.split(separator: "/").last.map(String.init) ?? "Workspace" }
+    static func tolariaLink(_ path: String, vaults list: [Vault]) -> URL? {
+        func slug(_ v: Vault) -> String {
+            var name = (v.alias ?? v.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty { name = v.path.split(separator: "/").last.map(String.init) ?? "Workspace" }
             let parts = name.lowercased().unicodeScalars.split { !(("a"..."z").contains($0) || ("0"..."9").contains($0)) }
             return parts.isEmpty ? "workspace" : parts.map { String(String.UnicodeScalarView($0)) }.joined(separator: "-")
         }
-        var seen = Set<Data>(), vaults: [[String: Any]] = []
-        for v in list { if let vp = v["path"] as? String, !vp.isEmpty, seen.insert(Data(norm(vp).utf8)).inserted { vaults.append(v) } }
-        guard let v = vaults.filter({ path.hasPrefix(norm2($0) + "/") }).max(by: { norm2($0).count < norm2($1).count }) else { return nil }
+        var seen = Set<Data>()
+        let vaults = list.filter { seen.insert(Data($0.root.lowercased().utf8)).inserted }
+        guard let v = vaults.filter({ path.hasPrefix($0.root + "/") }).max(by: { $0.root.count < $1.root.count }) else { return nil }
         var name = slug(v)
         if vaults.filter({ slug($0) == name }).count > 1 {
             var h: UInt32 = 0x811c9dc5
-            for u in norm(v["path"] as! String).unicodeScalars { h ^= u.value; h = h &* 0x01000193 }
+            for u in v.root.lowercased().unicodeScalars { h ^= u.value; h = h &* 0x01000193 }
             let t = String(h, radix: 36)
             name += "-" + String((String(repeating: "0", count: max(0, 6 - t.count)) + t).suffix(6))
         }
         let ok = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
-        let rel = path.dropFirst(norm2(v).count + 1).split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: ok) ?? "" }
+        let rel = path.dropFirst(v.root.count + 1).split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: ok) ?? "" }
         return URL(string: "tolaria://\(name)/" + rel.joined(separator: "/"))
     }
-    private static func norm2(_ v: [String: Any]) -> String { var p = v["path"] as? String ?? ""; while p.hasSuffix("/") { p.removeLast() }; return p }
 
     static func openInTolaria(_ path: String) {
-        guard let link = tolariaLink(path), let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: tolariaID) else {
+        guard let link = tolariaLink(path, vaults: tolariaVaults()), let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: tolariaID) else {
             // папки нет в списке хранилищ Tolaria: ссылку она не примет, показываем файл
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]); return
         }
@@ -119,6 +123,46 @@ final class FolderWatcher {
     deinit { if let stream { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) } }
 }
 
+// MARK: - Договор со страницей графа: всё, что она может прислать, и всё, что приложение в ней вызывает
+
+/// Страница → приложение. Тот же список в checks/types.d.ts (PageMessage), расхождение — ошибка проверки.
+enum PageAction: String, CaseIterable { case log, choose, theme, semantic, open }
+
+enum PageTheme: String { case auto, light, dark }
+
+/// Приложение → страница. Каждый вызов выполняется в тесте на настоящей странице, поэтому переименование не пройдёт молча.
+enum PageCall: String, CaseIterable {
+    case fit = "ObsidianGraph.fitView(false)"
+    case toggleShape = "ObsidianGraph.toggleShape()"
+    case toggleSemantic = "ObsidianGraph.toggleSemantic()"
+    case onReturn = "ObsidianGraph.onReturn()"
+    case themeAuto = "ObsidianGraph.setTheme('auto')"
+    case themeLight = "ObsidianGraph.setTheme('light')"
+    case themeDark = "ObsidianGraph.setTheme('dark')"
+    case timelapse = "document.getElementById('btnTimelapse').click()"
+    case togglePanel = "document.getElementById('btnToggle').click()"
+    case focusSearch = "document.getElementById('panel').classList.remove('closed');document.getElementById('search').focus()"
+    static func theme(_ t: PageTheme) -> PageCall {
+        switch t { case .auto: return .themeAuto; case .light: return .themeLight; case .dark: return .themeDark }
+    }
+}
+
+/// Не больше одной работы сразу. Просьба, пришедшая во время работы, не теряется: работа повторится ещё раз.
+final class OneAtATime {
+    private let work: (_ done: @escaping () -> Void) -> Void
+    private var busy = false, again = false
+    init(_ work: @escaping (_ done: @escaping () -> Void) -> Void) { self.work = work }
+    func request() {
+        if busy { again = true; return }
+        busy = true
+        work { [weak self] in
+            guard let self else { return }
+            self.busy = false
+            if self.again { self.again = false; self.request() }
+        }
+    }
+}
+
 // MARK: - Граф одной папки (своя страница, свой наблюдатель; живёт, пока папка в списке)
 
 /// WKUserContentController держит обработчик сильно — прокладка, чтобы не было цикла
@@ -132,7 +176,7 @@ final class FolderGraph: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     let folder: URL
     let web: WKWebView
     var watcher: FolderWatcher?
-    var pageReady = false, loadedOnce = false, scanning = false
+    var pageReady = false, loadedOnce = false
     var pendingJSON: (String, Bool)?
     var status = "собираю связи…" { didSet { onStatus?() } }
     var onStatus: (() -> Void)?
@@ -140,6 +184,9 @@ final class FolderGraph: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     init(folder: URL) {
         self.folder = folder
         let cfg = WKWebViewConfiguration()
+        #if TESTS
+        cfg.websiteDataStore = .nonPersistent()
+        #endif
         cfg.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         web = WKWebView(frame: .zero, configuration: cfg)
         super.init()
@@ -161,40 +208,43 @@ final class FolderGraph: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
+        guard let body = message.body as? [String: Any], let action = (body["action"] as? String).flatMap(PageAction.init) else { return }
         switch action {
-        case "log": FileHandle.standardError.write(("pulse " + (body["text"] as? String ?? "") + "\n").data(using: .utf8)!)
-        case "choose": (NSApp.delegate as? AppDelegate)?.addFolder(nil)
-        case "theme": // рамка окна и список папок в той же теме, что и граф; остальные открытые графы тоже
-            let v = body["theme"] as? String ?? "auto"
-            NSApp.appearance = v == "light" ? NSAppearance(named: .aqua) : v == "dark" ? NSAppearance(named: .darkAqua) : nil
-            (NSApp.delegate as? AppDelegate)?.main?.graphs.values.forEach { if $0 !== self { $0.js("window.ObsidianGraph && ObsidianGraph.setTheme('\(v == "light" || v == "dark" ? v : "auto")')") } }
-        case "semantic":
+        case .log: FileHandle.standardError.write(("pulse " + (body["text"] as? String ?? "") + "\n").data(using: .utf8)!)
+        case .choose: (NSApp.delegate as? AppDelegate)?.addFolder(nil)
+        case .theme: // рамка окна и список папок в той же теме, что и граф; остальные открытые графы тоже
+            let theme = PageTheme(rawValue: body["theme"] as? String ?? "") ?? .auto
+            switch theme {
+            case .auto: NSApp.appearance = nil
+            case .light: NSApp.appearance = NSAppearance(named: .aqua)
+            case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+            }
+            (NSApp.delegate as? AppDelegate)?.main?.graphs.values.forEach { if $0 !== self { $0.call(.theme(theme)) } }
+        case .semantic:
             guard let q = body["q"] as? String else { return }
             let seq = body["seq"] as? Int ?? 0
             Semantic.search(q, in: folder.path) { [weak self] items, status in
                 self?.web.callAsyncJavaScript("ObsidianGraph.semanticResults(seq, items, status)",
                                               arguments: ["seq": seq, "items": items as Any? ?? NSNull(), "status": status], in: nil, in: .page) { _ in }
             }
-        case "open":
+        case .open:
             guard let rel = body["path"] as? String else { return }
             Opener.open(folder.path + "/" + rel, root: folder.path, target: AppDelegate.openTarget, reveal: body["reveal"] as? Bool ?? false)
-        default: break
         }
     }
 
-    func rescan() {
-        guard !scanning else { return }
-        scanning = true
-        if !loadedOnce { status = "собираю связи…" }
+    func rescan() { scans.request() }
+    private lazy var scans = OneAtATime { [weak self] done in
+        guard let self else { return }
+        if !self.loadedOnce { self.status = "собираю связи…" }
         let folder = self.folder
         DispatchQueue.global(qos: .userInitiated).async {
             let r = Scanner.scan(folder)
             DispatchQueue.main.async {
-                self.scanning = false
                 self.status = "\(r.notes) заметок · \(r.links) связей"
                 self.push(r.json, fresh: !self.loadedOnce)
                 self.loadedOnce = true
+                done()
             }
         }
     }
@@ -227,7 +277,7 @@ final class FolderGraph: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         }
     }
 
-    func js(_ code: String) { web.evaluateJavaScript(code) }
+    func call(_ c: PageCall) { web.evaluateJavaScript(c.rawValue) }
     func stop() { watcher = nil; web.stopLoading() }
 }
 
@@ -461,7 +511,7 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
     func windowWillClose(_ notification: Notification) { graphs.values.forEach { $0.stop() } }
     // вернулись в окно (например, из Tolaria) — граф показывает заметку, которую открывали последней
-    func windowDidBecomeKey(_ notification: Notification) { current?.js("ObsidianGraph.onReturn && ObsidianGraph.onReturn()") }
+    func windowDidBecomeKey(_ notification: Notification) { current?.call(.onReturn) }
 
     // кнопка «показать/скрыть список папок» — над списком, как в Finder; разделитель держит её у края списка
     func toolbarDefaultItemIdentifiers(_ t: NSToolbar) -> [NSToolbarItem.Identifier] { [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace] }
@@ -479,23 +529,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var main: MainWindow!
     let openInMenu = NSMenu(title: "Открывать заметки в")
 
+    static var settings = UserDefaults.standard   // тесты подставляют свои, чтобы не тронуть настоящие
     static var openTarget: OpenTarget {
-        get { OpenTarget(rawValue: UserDefaults.standard.string(forKey: "openTarget") ?? "") ?? .auto }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "openTarget") }
+        get { OpenTarget(rawValue: settings.string(forKey: "openTarget") ?? "") ?? .auto }
+        set { settings.set(newValue.rawValue, forKey: "openTarget") }
     }
     /// Сохранённые папки (порядок — как в списке слева)
     static var folders: [String] {
         get {
-            if let f = UserDefaults.standard.stringArray(forKey: "folders") { return f }
+            if let f = settings.stringArray(forKey: "folders") { return f }
             // первый запуск новой версии: переносим недавние папки
-            let old = (UserDefaults.standard.stringArray(forKey: "recents") ?? []).filter { FileManager.default.fileExists(atPath: $0) && !$0.contains("/.") }
+            let old = (settings.stringArray(forKey: "recents") ?? []).filter { FileManager.default.fileExists(atPath: $0) && !$0.contains("/.") }
             return Array(old.prefix(5))
         }
-        set { UserDefaults.standard.set(newValue, forKey: "folders") }
+        set { settings.set(newValue, forKey: "folders") }
     }
     static var lastFolder: String? {
-        get { UserDefaults.standard.string(forKey: "lastFolder") ?? folders.first }
-        set { UserDefaults.standard.set(newValue, forKey: "lastFolder") }
+        get { settings.string(forKey: "lastFolder") ?? folders.first }
+        set { settings.set(newValue, forKey: "lastFolder") }
     }
 
     var current: FolderGraph? { main?.current }
@@ -525,13 +576,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func refresh(_ sender: Any?) { current?.rescan() }
     @objc func revealFolder(_ sender: Any?) { if let f = current?.folder { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
-    @objc func fit(_ sender: Any?) { current?.js("ObsidianGraph.fitView(false)") }
-    @objc func timelapse(_ sender: Any?) { current?.js("document.getElementById('btnTimelapse').click()") }
-    @objc func togglePanel(_ sender: Any?) { current?.js("document.getElementById('btnToggle').click()") }
-    @objc func toggleShape(_ sender: Any?) { current?.js("ObsidianGraph.toggleShape()") }
+    @objc func fit(_ sender: Any?) { current?.call(.fit) }
+    @objc func timelapse(_ sender: Any?) { current?.call(.timelapse) }
+    @objc func togglePanel(_ sender: Any?) { current?.call(.togglePanel) }
+    @objc func toggleShape(_ sender: Any?) { current?.call(.toggleShape) }
     @objc func toggleSidebar(_ sender: Any?) { main.split.toggleSidebar(sender) }
-    @objc func semanticSearch(_ sender: Any?) { current?.js("ObsidianGraph.toggleSemantic()") }
-    @objc func focusSearch(_ sender: Any?) { current?.js("const p=document.getElementById('panel');p.classList.remove('closed');document.getElementById('search').focus()") }
+    @objc func semanticSearch(_ sender: Any?) { current?.call(.toggleSemantic) }
+    @objc func focusSearch(_ sender: Any?) { current?.call(.focusSearch) }
     @objc func selectNumbered(_ sender: NSMenuItem) { main.selectFolder(number: sender.tag) }
     @objc func setOpenTarget(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let t = OpenTarget(rawValue: raw) { Self.openTarget = t }
@@ -608,8 +659,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+#if TESTS
+runTests()   // checks/Tests.swift
+#else
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 app.run()
+#endif
